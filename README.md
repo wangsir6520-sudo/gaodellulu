@@ -1,1 +1,65 @@
-# gaodellulu
+# 高德噜噜 LSPosed 模块（2.0.5 / versionCode 12）
+
+面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。
+
+## 功能
+
+- **本地资产注入**（`LocalAssets`）：无 hook；注入 `pending` / `voiceInfoById` / `laneInfoById` / `digitalInfoById`，`clear_pin_once` token 门控清 pin。单点安装全部增强类。
+- **商店权益**（`ShopOwned`）：挂 `AmapSkinHook.rewriteResponses` 的 AFTER 链，清单 `shop_owned` 驱动，仅改 AJX 输出；`dump` 默认关闭。
+- **原生响应与语音持久化**（`NativeStore`）：挂宿主 `AosResponse.getResponseBodyString` / `getResponseBodyData` AFTER；`shop_native` 驱动；`VoicePin` 持久化已选语音，防止启动回退默认语音；改写 `using/simple`、`ditigal/using/get`、`personalizedNav.ownedList` 及 `SharedPreferences` 中的 `mineSceneCard` / `KEY_DIGITAL_AVATAR_DATA`，使冷启动后「我的 → 我的语音包（领航员）」稳定显示周同学领航员；对周同学会场 `digital/set`（code 95）与 `vassets/use`（code "100000"）拒绝响应做**窗口门控**本地放行。
+- **首页入口清理**（`EntryCleaner`）：隐藏扫街榜卡片、启动模板占位块与「探索」tab；所有视图层清理均限定在首页子树（`MapHomePageContentView` / `NewQuickServiceView` / `QSScrollContainerV2`），不影响「我的」、皮肤详情、商品评价、商城等其他 AJX 页面；只收缩 `AjxList2` 自身高度与裁剪白色底板，保持原生抽屉滑动。
+- **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
+- **设置界面**（`LuluUi`）：首页 / 扩展 / 我的标签与版本信息同步。
+
+## 架构红线
+
+1. 禁止在原始响应体（`AosResponse.getResponseBodyString` / `notifyJs` before / `ModuleRequest.fetch` before）抢先写 `owned=true`，否则 `AmapSkinHook.forceOwned()` 遇 `assetDetails.owned==true` 立即早退。所有响应改写走 `rewriteResponses` AFTER 或 `AosResponse` AFTER。
+2. `NativeStore.FORBIDDEN` 不写 `owned` / `ownedForever`、不碰 `assetDetails`；`voiceInfoPatch` 是唯一允许写 `exp_data.owned=true` 的分支（门控 `ip_info` + `exp_data` 且无 `assetDetails`）。
+3. 首页清理必须限定首页子树，不得遍历整个 DecorView 的 `AjxList2`。
+4. `ZhouUnlock` 不得注册独立 hook，不得做名称/篇章模糊匹配；`patchSet` / `patchUse` 仅在请求窗口内生效。
+5. 仅适配高德 `17.06.0.2020`；`16.20` 兼容层禁止启用。
+
+## 目录结构
+
+```text
+src/main/java/com/dsh/amapskinhook/   当前生效构建链的 6 个 Java 源码
+src/legacy/java/com/dsh/amapskinhook/ 旧增强链源码（未编入当前 classes2.dex）
+src/test/java/com/dsh/amapskinhook/   JVM 单元测试（ECJ 编译，android.jar stub）
+src/test_stubs/                       编译期 Xposed API / Config stub
+scripts/                              构建、打包、版本、回归脚本
+assets/local_assets.json              自包含分发清单
+samples/                              17.06 实机抓包裁剪样本（用于单元测试）
+```
+
+## 构建与回归
+
+构建依赖以下外部材料（**均不包含在本仓库中**）：
+
+- `tools/`：`jre`（JDK 17）、`lib/{ecj,android,json,r8,smali,baksmali,apksigner...}.jar`、`build-tools/android-14`
+- `work/smali2_orig/`：原版 2.0 的 `classes2` smali 树（基线）
+- `work/sign.jks`：自有签名密钥；通过环境变量 `SIGN_KEY_PASS` 提供口令
+- `work/local_assets/local_assets.json` 或设备外部清单
+
+将本仓库文件放回原工作区对应路径后执行：
+
+```bash
+export SIGN_KEY_PASS='<你的 keystore 口令>'
+bash work/build_ui_local.sh 2.0.5
+python work/test_local_assets.py
+```
+
+当前基线：**66 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 158,680 B。
+
+## 清单与开关
+
+- 资源清单：`/sdcard/Android/data/com.autonavi.minimap/files/local_assets.json`（优先），否则从模块 APK 释放内置清单。
+- 首页开关：`/sdcard/Android/data/com.autonavi.minimap/files/entry_switches.json`（`kill_saojie`、`kill_explore`），依次回退 `/sdcard/Download/.amap_skin_entry_switches.json`、`/sdcard/.amap_skin_entry_switches.json`、XSharedPreferences、模块 SP。
+- 语音 pin：`/data/user/0/com.autonavi.minimap/files/.amap_skin_voice_pin.json`。
+
+## 诊断日志
+
+`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`。
+
+## 边界说明
+
+音乐导航中的版权歌曲片段依赖 QQ 音乐账号的云端版权授权，纯客户端无法绕过；本模块仅处理客户端本地权益与资源使用态。

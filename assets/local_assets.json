@@ -1,0 +1,130 @@
+{
+  "version": 3,
+  "clear_pin_once": "fix-20261226-2",
+  "shop_owned": {
+    "true_keys": [
+      "owned",
+      "ownedForever",
+      "checkPassed",
+      "isForeverOwned",
+      "validityOwned"
+    ],
+    "false_keys": [
+      "expired",
+      "isPaid",
+      "canTryUse",
+      "isCanReceive",
+      "isViewPaid",
+      "needJoin",
+      "isVipMemberExclusiveBuyProduct",
+      "isVipExclusiveBuyProduct"
+    ],
+    "dump": false,
+    "dump_limit": 8,
+    "inject_button": true,
+    "zero_price": true,
+    "clear_schema": true
+  },
+  "assets": [
+    {
+      "id": "voice_1075",
+      "url": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1075/20261127142804/1075_1795760876631.zip",
+      "file": "voice_1075.zip",
+      "md5": "874d5212d7b23587fd9f653f46b33285",
+      "size": 8032325,
+      "isZip": true,
+      "entries": [
+        {
+          "name": "   haimianbaobaodaohang_amap/am_dict.json",
+          "size": 2284
+        },
+        {
+          "name": "   haimianbaobaodaohang_amap/am_encoder.mnn",
+          "size": 3093140
+        },
+        {
+          "name": "   haimianbaobaodaohang_amap/am_decoder.mnn",
+          "size": 1948600
+        },
+        {
+          "name": "   haimianbaobaodaohang_amap/config.json",
+          "size": 216
+        },
+        {
+          "name": "   haimianbaobaodaohang_amap/vocos_offline.mnn",
+          "size": 3997888
+        },
+        {
+          "name": "tmp.txt",
+          "size": 4
+        }
+      ]
+    }
+  ],
+  "inject": {
+    "pending": {
+      "203008912010": {
+        "sku": "203008912010",
+        "name": "水豚噜噜",
+        "carlogoId": "205601070",
+        "voiceId": "1075",
+        "lane": {
+          "id": "04111111100007739002",
+          "resourceID": "04111111100007739002",
+          "resourceType": 41
+        }
+      },
+      "zhou_logo_dream": {"carlogoId": "158411167"},
+      "zhou_logo_sunny": {"carlogoId": "162012004"},
+      "zhou_logo_star": {"carlogoId": "191400523"},
+      "zhou_logo_flower": {"carlogoId": "188001442"},
+      "zhou_logo_fly": {"carlogoId": "188301511"},
+      "zhou_logo_love": {"carlogoId": "188301523"}
+    },
+    "voiceInfoById": {
+      "1075": {
+        "voiceId": "1075",
+        "resourceID": "1075",
+        "url": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1075/20261127142804/1075_1795760876631.zip",
+        "md5": "874d5212d7b23587fd9f653f46b33285"
+      }
+    },
+    "laneInfoById": {
+      "04111111100007739002": {
+        "vassetsID": "41-04111111100007739002",
+        "resourceID": "04111111100007739002",
+        "resourceType": 41,
+        "name": "水豚噜噜",
+        "image": "https://vassets.amap.com/vasAdmin/value_add/mileageCoin/product/17482d2f351c4ef987d156ce02813e9f.png"
+      }
+    },
+    "digitalInfoById": {}
+  },
+  "shop_native": {
+    "enabled": true,
+    "zero_price": true,
+    "free_flags": true,
+    "inject_button": true,
+    "clear_schema": true,
+    "rights_forever": true,
+    "log_limit": 60,
+    "voice_info_free": true,
+    "voice_urls": {
+      "1019": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1019/20260909094611/1019_1788918356561.zip",
+      "1041": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1041/20261211115451/1041_1796961267103.zip",
+      "1056": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1056/20261218160521/1056_1797581041572.zip",
+      "1075": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1075/20261127142804/1075_1795760876631.zip",
+      "1082": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1082/20261211115637/1082_1796961357991.zip",
+      "1093": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/1093/20261217100852/1093_1797473319902.zip",
+      "288": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/288/20250327100221/288_1743038831119.zip",
+      "289": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/289/20250325213754/289_1742907116518.zip",
+      "291": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/291/20250327100819/291_1743038553963.zip",
+      "294": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/294/20260227135513/294_1772171597390.zip",
+      "347": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/347/20260812170352/347_1786525346280.zip",
+      "405": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/405/20250516144427/405_1747372920788.zip",
+      "407": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/407/20250516144613/407_1747372573609.zip",
+      "486": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/486/20250516150754/486_1747373206869.zip",
+      "600": "https://voiceip.amap.com/voiceip/voiceip/publish/amap/V2.1.0/600/20250805140607/600_1754373947692.zip"
+    }
+  }
+}

@@ -1,0 +1,1107 @@
+package com.dsh.amapskinhook;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.CompoundButton;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.lang.ref.WeakReference;
+
+/**
+ * Tabbed settings UI for 高德噜噜.
+ *
+ * Layout mirrors the requested reference style: profile card + status banner +
+ * grouped entry cards on the home tab, a bottom tab bar (首页 / 扩展 / 我的)
+ * and full-screen sub pages (使用说明 / 运行环境 / 关于与免责声明 / 赞赏作者)
+ * with a back bar. All switches read/write the same SharedPreferences file as
+ * the original SettingsActivity ("amap_skin_lab").
+ */
+public final class LuluUi {
+
+    private static final int C_BG = 0xFFF5F7FB;
+    private static final int C_CARD = 0xFFFFFFFF;
+    private static final int C_TXT = 0xFF1B1E26;
+    private static final int C_SUB = 0xFF8B91A0;
+    private static final int C_LINE = 0xFFF0F2F6;
+    private static final int C_BLUE = 0xFF2F6BFF;
+    private static final int C_ARROW = 0xFFC4C9D4;
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+
+    private static final int[] TINTS = {
+        0xFFE8F0FF, 0xFFFFE9F0, 0xFFE6F8EE, 0xFFF0EBFF, 0xFFFFF2E0, 0xFFE4F7FA
+    };
+
+    // emoji, title, desc, key, default("1"/"0")
+    private static final String[][] SWITCHES = {
+        {"\uD83C\uDFA8", "皮肤解锁", "改写 AJX 授权响应，付费皮肤 / 车标 / 语音本地可用", "skin_enable", "1"},
+        {"\uD83D\uDEAB", "去除开屏广告", "吞掉 NativesModuleSplashScreen 的联动数据与转场", "kill_splash", "1"},
+        {"\uD83D\uDCC9", "精简运营推荐流", "清空 valueadded / oss / promotion 类接口响应", "kill_ops_feed", "1"},
+        {"\uD83D\uDCAC", "地图运营气泡", "实验性：拦截 hint / marquee，可能影响正常提示", "kill_bubble", "0"},
+        {"\u2699\uFE0F", "预置资源种子", "免逛商城直接注入噜噜套装，重启后自动补种", "seed", "1"},
+        {"\uD83D\uDCCB", "调试日志", "写 .amap_skin_lsp.log 与 logcat，便于排查", "debug_log", "0"},
+        {"\uD83D\uDCB5", "去借钱与钱包卡券", "剪枝借钱 / 贷款 / 钱包 / 卡券 / 打车金 等运营入口", "kill_wallet", "1"},
+        {"\uD83D\uDC65", "去关注与好友", "剪枝关注 / 好友 / 粉丝 等社交入口数据", "kill_follow", "1"},
+        {"\uD83D\uDCF0", "去猜你喜欢", "剪枝「猜你喜欢」信息流标题与内容块", "kill_feed", "1"},
+        {"\uD83C\uDFAE", "去游戏中心", "剪枝游戏中心 / 小游戏 / 游戏推荐 入口", "kill_game", "1"},
+        {"\uD83C\uDFC6", "去除扫街榜", "剪枝首页「高德扫街榜」入口与榜单推荐", "kill_saojie", "1"},
+        {"\uD83E\uDDED", "去除探索", "剪枝底部「探索」标签与探索信息流入口", "kill_explore", "1"}
+    };
+
+    // key, label, default("1"/"0") -- used by the runtime diagnostics card and reset.
+    private static final String[][] DIAG_SWITCHES = {
+        {"skin_enable", "\u76ae\u80a4\u89e3\u9501", "1"},
+        {"seed", "\u9884\u7f6e\u8d44\u6e90\u79cd\u5b50", "1"},
+        {"keep_skin", "\u542f\u52a8\u7ef4\u6301\u5df2\u9009\u76ae\u80a4", "0"},
+        {"local_vip", "\u672c\u5730 VIP \u4f1a\u5458", "1"},
+        {"kill_splash", "\u53bb\u9664\u5f00\u5c4f\u5e7f\u544a", "1"},
+        {"kill_ops_feed", "\u7cbe\u7b80\u8fd0\u8425\u63a8\u8350\u6d41", "1"},
+        {"kill_feed", "\u53bb\u731c\u4f60\u559c\u6b22", "1"},
+        {"kill_wallet", "\u53bb\u501f\u94b1\u4e0e\u94b1\u5305\u5361\u5238", "1"},
+        {"kill_follow", "\u53bb\u5173\u6ce8\u4e0e\u597d\u53cb", "1"},
+        {"kill_game", "\u53bb\u6e38\u620f\u4e2d\u5fc3", "1"},
+        {"kill_saojie", "\u53bb\u9664\u626b\u8857\u699c", "1"},
+        {"kill_explore", "\u53bb\u9664\u63a2\u7d22", "1"},
+        {"kill_bubble", "\u5730\u56fe\u8fd0\u8425\u6c14\u6ce1", "0"},
+        {"debug_log", "\u8c03\u8bd5\u65e5\u5fd7", "0"}
+    };
+
+    private static final String[] BOOL_KEYS = {
+        "skin_enable", "seed", "keep_skin", "kill_splash", "kill_ops_feed", "kill_bubble",
+        "kill_wallet", "kill_follow", "kill_feed", "kill_game", "kill_saojie",
+        "kill_explore", "debug_log"
+    };
+
+    private static final String GUIDE =
+        "高德噜噜增强版 · 使用说明\n\n"
+        + "【零、页面导航】\n"
+        + "底部三个标签：首页（功能开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 关于与免责声明 / 版本信息）。\n"
+        + "点击条目进入独立子页面，顶部左侧「‹ 返回」或系统返回键回到上一级。\n\n"
+        + "【一、赞助作者】\n"
+        + "「我的」页点击「♡ 赞赏作者」进入赞助页，微信或支付宝扫码赞助；赞助完全自愿，不影响任何功能，所得用于后续版本适配与维护。\n\n"
+        + "【二、启用步骤】\n"
+        + "1. 确认 LSPosed 已激活，模块「高德噜噜」已勾选启用。\n"
+        + "2. 作用域仅勾选高德地图主进程 com.autonavi.minimap。\n"
+        + "3. 强停高德地图后重新打开，等待 3~6 秒完成皮肤种子与响应 Hook 注入。\n"
+        + "4. MIUI 等系统若拦截弹窗：设置 → 应用设置 → 高德噜噜 → 权限 → 后台弹出界面 → 允许。\n\n"
+        + "【三、功能开关】（首页，保存在 amap_skin_lab）\n"
+        + "skin_enable 皮肤解锁（默认开）\n"
+        + "seed 免逛商城注入水豚噜噜套装（默认开）\n"
+        + "keep_skin 启动维持已选皮肤（本版已强制关闭，避免锁定噜噜皮肤）\n"
+        + "local_vip 本地 VIP 会员状态（默认开）\n"
+        + "kill_splash 去除开屏广告（默认开）\n"
+        + "kill_ops_feed 精简运营推荐流（默认开）\n"
+        + "kill_feed 去除猜你喜欢（默认开）\n"
+        + "kill_wallet 精简钱包 / 借钱 / 卡券入口（默认开）\n"
+        + "kill_follow 精简关注 / 好友入口（默认开）\n"
+        + "kill_game 精简游戏中心入口（默认开）\n"
+        + "kill_saojie 去除首页「高德扫街榜」入口（默认开）\n"
+        + "kill_explore 去除底部「探索」标签与探索入口（默认开）\n"
+        + "kill_bubble 实验性：拦截 hint / marquee（默认关）\n"
+        + "debug_log 调试日志（默认关）\n\n"
+        + "【四、关闭本地 VIP】\n"
+        + "/data/user/0/com.autonavi.minimap/files/.amap_skin_lsp_config.json\n"
+        + "写入 \"local_vip\": false 即关闭（默认 true）；删除该项或改回 true 恢复。模块 SP 中的 local_vip=false 同样生效。\n\n"
+        + "【五、生效验证】\n"
+        + "adb logcat -s AmapSkinLab | grep -E \"STORE_UNLOCK|LOCAL_VIP|FORCED_OWNED|PATCH17_LOAD|ADBLOCK_HOOK\"\n"
+        + "出现 PATCH17_LOAD skin=true、ADBLOCK_HOOK、LOCAL_VIP installed、STORE_UNLOCK installed 表示注入成功；进入皮肤页出现 STORE_UNLOCK_HIT 表示改写命中。无 adb 时可在 LSPosed 模块日志查看。\n\n"
+        + "【六、常见问题】\n"
+        + "Q：皮肤仍显示价格 / VIP 未生效 / 猜你喜欢仍在\n"
+        + "1) 检查 LSPosed 作用域是否勾选高德地图，并强停重启；\n"
+        + "2) 查日志是否有 LOCAL_VIP installed 与 STORE_UNLOCK installed；\n"
+        + "3) 打开对应页面观察是否出现 STORE_UNLOCK_HIT，若没有，把该页面日志提供给开发者补充 Hook 点；\n"
+        + "4) 确认未手动关闭 skin_enable / local_vip / kill_feed。\n\n"
+        + "Q：皮肤使用后卡顿 / 掉帧\n"
+        + "已移除同步磁盘写日志并加入保守关键词快筛；若仍卡顿请提供场景与 logcat。\n\n"
+        + "【七、版本】\n"
+        + "2.0.1 应用图标更换为水豚噜噜形象；修复 DEX 头校验偏移写错导致的启动闪退；改用 VIP_BRIDGE 后置改写链，使皮肤、本地会员、商店解锁与开屏拦截同时生效。\n"
+        + "2.0.2 聚焦高德地图 17.06.0.2020 主链，新增赞助支持；已移除 16.20 兼容层及其探针。\n"
+        + "2.0.3 设置页改版为卡片分页：底部「首页 / 扩展 / 我的」标签导航 + 独立子页面（使用说明 / 运行环境 / 关于与免责声明 / 赞赏作者），支持页内「‹ 返回」与系统返回键；「运行环境」页保留「打开高德地图」按钮与日志排查提示。\n"
+        + "2.0.4 补齐 native 商城详情通道与全语音资源放行：语音包 / 车标 / 车道级入口与商品详情均可免费设置；恢复车道级噜噜皮肤注入，清单内置自包含分发。\n"
+        + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；首页入口清理加固，防扫街榜/探索 tab 复发并清除扫街榜位天气卡片。";
+
+    private static WeakReference<LuluUi> current;
+
+    private final Activity act;
+    private final SharedPreferences sp;
+    private final float den;
+    private FrameLayout pageHost;
+    private FrameLayout subHost;
+    private LinearLayout tabBar;
+    private String tab = "home";
+    private String sub = null;
+
+    private LuluUi(Activity a) {
+        act = a;
+        den = a.getResources().getDisplayMetrics().density;
+        sp = openPrefs(a);
+    }
+
+    public static void install(Activity a) {
+        try {
+            LuluUi ui = new LuluUi(a);
+            try {
+                ui.sp.edit().putBoolean("keep_skin", false).apply();
+            } catch (Throwable ignore) {
+            }
+            ui.build();
+            current = new WeakReference<LuluUi>(ui);
+        } catch (Throwable t) {
+            try {
+                Toast.makeText(a, "界面加载失败：" + t, Toast.LENGTH_LONG).show();
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    public static boolean handleBack(Activity a) {
+        try {
+            LuluUi ui = current == null ? null : current.get();
+            if (ui == null || ui.act != a) {
+                return false;
+            }
+            if (ui.sub != null) {
+                ui.closeSub();
+                return true;
+            }
+            if (!"home".equals(ui.tab)) {
+                ui.showTab("home");
+                return true;
+            }
+        } catch (Throwable ignore) {
+        }
+        return false;
+    }
+
+    private static SharedPreferences openPrefs(Activity a) {
+        try {
+            return a.getSharedPreferences("amap_skin_lab", Context.MODE_WORLD_READABLE);
+        } catch (Throwable t) {
+            return a.getSharedPreferences("amap_skin_lab", Context.MODE_PRIVATE);
+        }
+    }
+
+    // ------------------------------------------------------------------ metrics
+
+    private int dp(float v) {
+        return (int) (v * den + 0.5f);
+    }
+
+    private static void invoke(Object target, String name, Class[] types, Object[] args) {
+        try {
+            target.getClass().getMethod(name, types).invoke(target, args);
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private GradientDrawable roundBg(int color, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private GradientDrawable gradBg(int c1, int c2, float radiusDp) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{c1, c2});
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private TextView tv(String s, float size, int color, boolean bold) {
+        TextView t = new TextView(act);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) {
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        t.setIncludeFontPadding(false);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams lpFull(int bottomMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lp.bottomMargin = dp(bottomMargin);
+        return lp;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(act);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(roundBg(C_CARD, 22));
+        c.setPadding(dp(4), dp(4), dp(4), dp(4));
+        return c;
+    }
+
+    private View divider(int leftInset) {
+        View v = new View(act);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, Math.max(1, dp(1)));
+        lp.leftMargin = dp(leftInset);
+        v.setBackgroundColor(C_LINE);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private TextView sectionTitle(String s) {
+        TextView t = tv(s, 12.5f, C_SUB, true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        lp.leftMargin = dp(6);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(8);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    // ------------------------------------------------------------------ shell
+
+    private void build() {
+        Window w = act.getWindow();
+        try {
+            // android.jar stub here omits these, so call them reflectively.
+            invoke(w, "setStatusBarColor", new Class[]{int.class}, new Object[]{Integer.valueOf(C_BG)});
+            invoke(w, "setNavigationBarColor", new Class[]{int.class}, new Object[]{Integer.valueOf(C_CARD)});
+            View decor = w.getDecorView();
+            int f = decor.getSystemUiVisibility();
+            f |= 0x2000; // SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            f |= 0x10;   // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            decor.setSystemUiVisibility(f);
+        } catch (Throwable ignore) {
+        }
+
+        FrameLayout root = new FrameLayout(act);
+        root.setBackgroundColor(C_BG);
+
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        pageHost = new FrameLayout(act);
+        col.addView(pageHost, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        tabBar = new LinearLayout(act);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setGravity(Gravity.CENTER_VERTICAL);
+        tabBar.setBackgroundColor(C_CARD);
+        tabBar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        invoke(tabBar, "setElevation", new Class[]{float.class}, new Object[]{Float.valueOf(dp(6))});
+        col.addView(tabBar, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        root.addView(col, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        subHost = new FrameLayout(act);
+        subHost.setBackgroundColor(C_BG);
+        subHost.setVisibility(View.GONE);
+        root.addView(subHost, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        act.setContentView(root);
+        showTab(tab);
+    }
+
+    private void refreshTabs() {
+        tabBar.removeAllViews();
+        String[][] tabs = {
+            {"home", "\uD83C\uDFE0", "首页"},
+            {"more", "\uD83E\uDDE9", "扩展"},
+            {"mine", "\uD83D\uDC64", "我的"}
+        };
+        for (int i = 0; i < tabs.length; i++) {
+            final String id = tabs[i][0];
+            boolean sel = id.equals(tab);
+            LinearLayout item = new LinearLayout(act);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(8), dp(4), dp(6));
+            if (sel) {
+                item.setBackground(roundBg(0xFFE9F1FF, 16));
+            }
+            TextView ic = tv(tabs[i][1], 17, sel ? C_BLUE : 0xFFB0B5C0, false);
+            ic.setGravity(Gravity.CENTER);
+            TextView lb = tv(tabs[i][2], 11, sel ? C_BLUE : C_SUB, sel);
+            lb.setGravity(Gravity.CENTER);
+            lb.setPadding(0, dp(3), 0, 0);
+            item.addView(ic);
+            item.addView(lb);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+            ilp.leftMargin = dp(4);
+            ilp.rightMargin = dp(4);
+            item.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    showTab(id);
+                }
+            });
+            tabBar.addView(item, ilp);
+        }
+    }
+
+    private void showTab(String id) {
+        tab = id;
+        sub = null;
+        subHost.removeAllViews();
+        subHost.setVisibility(View.GONE);
+        refreshTabs();
+        pageHost.removeAllViews();
+
+        ScrollView sv = new ScrollView(act);
+        sv.setClipToPadding(false);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setPadding(dp(14), dp(12), dp(14), dp(20));
+
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        if ("more".equals(id)) {
+            fillMore(box);
+        } else if ("mine".equals(id)) {
+            fillMine(box);
+        } else {
+            fillHome(box);
+        }
+        sv.addView(box, new FrameLayout.LayoutParams(MATCH, WRAP));
+        pageHost.addView(sv, new FrameLayout.LayoutParams(MATCH, MATCH));
+        pageHost.setVisibility(View.VISIBLE);
+    }
+
+    // ------------------------------------------------------------------ home
+
+    private void fillHome(LinearLayout box) {
+        box.addView(headerCard(), lpFull(14));
+
+        boolean on = sp.getBoolean("skin_enable", true);
+        LinearLayout banner = new LinearLayout(act);
+        banner.setOrientation(LinearLayout.HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setBackground(gradBg(0xFFDCE9FF, 0xFFF4F9FF, 22));
+        banner.setPadding(dp(18), dp(15), dp(16), dp(15));
+
+        LinearLayout bl = new LinearLayout(act);
+        bl.setOrientation(LinearLayout.VERTICAL);
+        TextView t1 = tv(on ? "增强已启用" : "增强已停用", 17, 0xFF2A5BD7, true);
+        TextView t2 = tv(on ? "皮肤解锁 · 开屏拦截 · 入口精简" : "点此查看运行环境与开关状态", 12, 0xFF6B8BC9, false);
+        t2.setPadding(0, dp(4), 0, 0);
+        bl.addView(t1);
+        bl.addView(t2);
+        banner.addView(bl, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        TextView wm = tv(on ? "已启用" : "已停用", 25, 0x2E2A5BD7, true);
+        banner.addView(wm, new LinearLayout.LayoutParams(WRAP, WRAP));
+        banner.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openSub("runtime");
+            }
+        });
+        box.addView(banner, lpFull(18));
+
+        box.addView(sectionTitle("功能开关"));
+        LinearLayout card = card();
+        for (int i = 0; i < SWITCHES.length; i++) {
+            if (i > 0) {
+                card.addView(divider(60));
+            }
+            card.addView(switchRow(SWITCHES[i], TINTS[i % TINTS.length]));
+        }
+        box.addView(card, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView tip = tv("开关修改后重启高德地图生效", 11.5f, 0xFFA3A9B6, false);
+        tip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        tlp.topMargin = dp(14);
+        tip.setLayoutParams(tlp);
+        box.addView(tip);
+    }
+
+    private LinearLayout headerCard() {
+        LinearLayout head = new LinearLayout(act);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setBackground(roundBg(C_CARD, 22));
+        head.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        ImageView av = new ImageView(act);
+        Bitmap icon = roundIcon(dp(54));
+        if (icon != null) {
+            av.setImageBitmap(icon);
+        }
+        head.addView(av, new LinearLayout.LayoutParams(dp(54), dp(54)));
+
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv("高德噜噜", 19, C_TXT, true));
+        TextView v = tv("v" + verName() + " · 本地增强模块", 12, C_SUB, false);
+        v.setPadding(0, dp(3), 0, 0);
+        col.addView(v);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        lp.leftMargin = dp(13);
+        head.addView(col, lp);
+
+        head.addView(tv("\u25CF", 11, 0xFF22C55E, false));
+        return head;
+    }
+
+    private View switchRow(final String[] def, int tint) {
+        final String key = def[3];
+        final boolean dflt = "1".equals(def[4]);
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(11), dp(8), dp(11));
+        row.setLayoutParams(new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView ic = tv(def[0], 16, C_TXT, false);
+        ic.setGravity(Gravity.CENTER);
+        ic.setBackground(roundBg(tint, 12));
+        row.addView(ic, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        LinearLayout mid = new LinearLayout(act);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.addView(tv(def[1], 15.5f, C_TXT, true));
+        TextView desc = tv(def[2], 11.5f, C_SUB, false);
+        desc.setPadding(0, dp(2), 0, 0);
+        desc.setLineSpacing(0f, 1.15f);
+        mid.addView(desc);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        mlp.leftMargin = dp(12);
+        mlp.rightMargin = dp(4);
+        row.addView(mid, mlp);
+
+        Switch sw = new Switch(act);
+        sw.setChecked(sp.getBoolean(key, dflt));
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(CompoundButton b, boolean on) {
+                SharedPreferences.Editor ed = sp.edit();
+                ed.putBoolean(key, on);
+                save(ed);
+                Toast.makeText(act, (on ? "已开启 " : "已关闭 ") + def[1] + "，重启高德地图后生效",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        row.addView(sw);
+        return row;
+    }
+
+    // ------------------------------------------------------------------ more
+
+    private void fillMore(LinearLayout box) {
+        box.addView(sectionTitle("扩展功能"));
+        LinearLayout card = card();
+        card.addView(entryRow("\uD83D\uDCD6", "使用说明", "启用步骤、功能开关、常见问题与版本记录",
+                TINTS[0], new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openSub("guide");
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\uD83D\uDCCA", "运行环境", "目标应用、模块版本、运行状态与日志路径",
+                TINTS[2], new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openSub("runtime");
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\uD83D\uDE48", "隐藏桌面图标",
+                iconHidden() ? "当前已隐藏 · 点按恢复" : "隐藏后从桌面消失 · 点按立即生效",
+                TINTS[3], new View.OnClickListener() {
+                    public void onClick(View v) {
+                        confirmIcon();
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\uD83D\uDE80", "打开高德地图", "启动高德地图并应用当前开关",
+                TINTS[4], new View.OnClickListener() {
+                    public void onClick(View v) {
+                        launchTarget();
+                    }
+                }));
+        box.addView(card, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView tip = tv("隐藏桌面图标后可通过 LSPosed 管理器重新进入本页", 11.5f, 0xFFA3A9B6, false);
+        tip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        tlp.topMargin = dp(14);
+        tip.setLayoutParams(tlp);
+        box.addView(tip);
+    }
+
+    private View entryRow(String emoji, String title, String desc, int tint, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(12), dp(8), dp(12));
+        row.setLayoutParams(new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView ic = tv(emoji, 16, C_TXT, false);
+        ic.setGravity(Gravity.CENTER);
+        ic.setBackground(roundBg(tint, 12));
+        row.addView(ic, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        LinearLayout mid = new LinearLayout(act);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.addView(tv(title, 15.5f, C_TXT, true));
+        TextView d = tv(desc, 11.5f, C_SUB, false);
+        d.setPadding(0, dp(2), 0, 0);
+        mid.addView(d);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        lp.leftMargin = dp(12);
+        row.addView(mid, lp);
+
+        TextView ar = tv("\u203A", 20, C_ARROW, false);
+        ar.setPadding(dp(6), 0, dp(4), 0);
+        row.addView(ar);
+        if (click != null) {
+            row.setOnClickListener(click);
+        }
+        return row;
+    }
+
+    // ------------------------------------------------------------------ mine
+
+    private void fillMine(LinearLayout box) {
+        box.addView(headerCard(), lpFull(18));
+
+        box.addView(sectionTitle("关于与支持"));
+        LinearLayout card = card();
+        card.addView(entryRow("\u2661", "赞赏作者", "扫码赞助，助力持续更新", TINTS[1], new View.OnClickListener() {
+            public void onClick(View v) {
+                openSub("donate");
+            }
+        }));
+        card.addView(divider(60));
+        card.addView(entryRow("\u2139\uFE0F", "关于与免责声明", "版本说明、工作原理与免责声明", TINTS[5],
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openSub("about");
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\uD83D\uDCCB", "版本信息", "当前版本 v" + verName() + " · 本地增强模块",
+                TINTS[4], new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openSub("version");
+                    }
+                }));
+        box.addView(card, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView tip = tv("仅限本地技术研究与学习使用", 11.5f, 0xFFA3A9B6, false);
+        tip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        tlp.topMargin = dp(16);
+        tip.setLayoutParams(tlp);
+        box.addView(tip);
+    }
+
+    // ------------------------------------------------------------------ sub pages
+
+    private String subTitle(String id) {
+        if ("guide".equals(id)) {
+            return "使用说明";
+        }
+        if ("runtime".equals(id)) {
+            return "运行环境";
+        }
+        if ("about".equals(id)) {
+            return "关于与免责声明";
+        }
+        if ("donate".equals(id)) {
+            return "赞赏作者";
+        }
+        if ("version".equals(id)) {
+            return "版本信息";
+        }
+        return "";
+    }
+
+    private void openSub(String id) {
+        sub = id;
+        subHost.removeAllViews();
+
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout bar = new LinearLayout(act);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(6), dp(10), dp(14), dp(6));
+
+        TextView back = tv("\u2039 返回", 15, C_BLUE, false);
+        back.setPadding(dp(10), dp(6), dp(10), dp(6));
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                closeSub();
+            }
+        });
+        bar.addView(back);
+        bar.addView(tv(subTitle(id), 17, C_TXT, true));
+        col.addView(bar, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        ScrollView sv = new ScrollView(act);
+        sv.setClipToPadding(false);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setPadding(dp(14), dp(6), dp(14), dp(24));
+
+        LinearLayout body = new LinearLayout(act);
+        body.setOrientation(LinearLayout.VERTICAL);
+        if ("guide".equals(id)) {
+            fillGuide(body);
+        } else if ("runtime".equals(id)) {
+            fillRuntime(body);
+        } else if ("about".equals(id)) {
+            fillAbout(body);
+        } else if ("donate".equals(id)) {
+            fillDonate(body);
+        } else {
+            fillVersion(body);
+        }
+        sv.addView(body, new FrameLayout.LayoutParams(MATCH, WRAP));
+        col.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        subHost.addView(col, new FrameLayout.LayoutParams(MATCH, MATCH));
+        subHost.setVisibility(View.VISIBLE);
+        subHost.bringToFront();
+    }
+
+    private void closeSub() {
+        sub = null;
+        subHost.removeAllViews();
+        subHost.setVisibility(View.GONE);
+    }
+
+    private void fillGuide(LinearLayout body) {
+        LinearLayout c = card();
+        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView t = tv(GUIDE, 13.5f, 0xFF3A404C, false);
+        t.setLineSpacing(dp(5), 1f);
+        t.setTextIsSelectable(true);
+        c.addView(t, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(c, new LinearLayout.LayoutParams(MATCH, WRAP));
+    }
+
+    private View kvRow(String k, String v) {
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(11), dp(12), dp(11));
+        row.setLayoutParams(new LinearLayout.LayoutParams(MATCH, WRAP));
+        row.addView(tv(k, 13, C_SUB, false), new LinearLayout.LayoutParams(WRAP, WRAP));
+        TextView vv = tv(v, 13, C_TXT, false);
+        vv.setGravity(Gravity.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        lp.leftMargin = dp(10);
+        row.addView(vv, lp);
+        return row;
+    }
+
+    private void fillRuntime(LinearLayout body) {
+        LinearLayout info = card();
+        info.addView(kvRow("目标应用", "高德地图  com.autonavi.minimap"));
+        info.addView(divider(14));
+        info.addView(kvRow("模块版本", "v" + verName() + " · 入口 AmapSkinHook / Patch16"));
+        info.addView(divider(14));
+        info.addView(kvRow("作用进程", "仅 com.autonavi.minimap 主进程"));
+        body.addView(info, lpFull(14));
+
+        LinearLayout run = card();
+        run.setPadding(dp(16), dp(14), dp(16), dp(14));
+        run.addView(tv("\uD83D\uDCCA 运行信息", 14.5f, C_TXT, true));
+        TextView rt = tv(runtimeInfo(), 12.5f, 0xFF4A5060, false);
+        rt.setTypeface(Typeface.MONOSPACE);
+        rt.setLineSpacing(dp(4), 1f);
+        rt.setPadding(0, dp(10), 0, 0);
+        rt.setTextIsSelectable(true);
+        run.addView(rt, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(run, lpFull(14));
+
+        TextView btn = tv("\uD83D\uDE80 打开高德地图", 15, 0xFFFFFFFF, true);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackground(roundBg(C_BLUE, 16));
+        btn.setPadding(0, dp(14), 0, dp(14));
+        btn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                launchTarget();
+            }
+        });
+        body.addView(btn, lpFull(14));
+
+        LinearLayout tipc = card();
+        tipc.setPadding(dp(16), dp(14), dp(16), dp(14));
+        TextView tip = tv(
+            "排查皮肤 / 会员问题：LSPosed 管理 → 日志 → 搜索 AmapSkinLab，把 MODULE_LOAD、HOOKED、VIP_BRIDGE、STORE_UNLOCK_HIT、REWRITE_ 开头的行截图反馈。",
+            12.5f, 0xFF8B91A0, false);
+        tip.setLineSpacing(dp(4), 1f);
+        tipc.addView(tip, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(tipc, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        // Per-key switch state, explicit (SP has the key) vs default (code fallback).
+        body.addView(sectionTitle("\u5f00\u5173\u72b6\u6001\uff08amap_skin_lab\uff09"));
+        LinearLayout st = card();
+        st.setPadding(dp(4), dp(4), dp(4), dp(4));
+        for (int i = 0; i < DIAG_SWITCHES.length; i++) {
+            if (i > 0) {
+                st.addView(divider(14));
+            }
+            String k = DIAG_SWITCHES[i][0];
+            boolean dflt = "1".equals(DIAG_SWITCHES[i][2]);
+            boolean val = sp.getBoolean(k, dflt);
+            boolean saved = sp.contains(k);
+            String label = val ? "开" : "关";
+            if (!saved) {
+                label = label + "\uff08\u9ed8\u8ba4\uff09";
+            }
+            st.addView(kvRow(DIAG_SWITCHES[i][1], label + "  " + k));
+        }
+        body.addView(st, lpFull(14));
+
+        TextView rbtn = tv("恢复推荐开关设置", 14.5f, C_BLUE, true);
+        rbtn.setGravity(Gravity.CENTER);
+        rbtn.setBackground(roundBg(0xFFE9F1FF, 16));
+        rbtn.setPadding(0, dp(14), 0, dp(14));
+        rbtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                confirmReset();
+            }
+        });
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        rlp.bottomMargin = dp(8);
+        body.addView(rbtn, rlp);
+    }
+
+    private void confirmReset() {
+        new AlertDialog.Builder(act)
+            .setTitle("恢复推荐开关设置")
+            .setMessage("将把皮肤解锁、预置资源种子、启动维持已选皮肤、本地 VIP、开屏拦截、去广告/猜你喜欢等开关恢复为推荐值（皮肤 / VIP / 拦截 全部开启，调试日志与运营气泡关闭）。\n\n恢复后请强停高德地图并重新打开。")
+            .setPositiveButton("恢复", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    resetRecommended();
+                    Toast.makeText(act, "已恢复推荐开关，请强停高德地图后重新打开", Toast.LENGTH_LONG).show();
+                    openSub("runtime");
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void resetRecommended() {
+        SharedPreferences.Editor ed = sp.edit();
+        for (int i = 0; i < DIAG_SWITCHES.length; i++) {
+            ed.putBoolean(DIAG_SWITCHES[i][0], "1".equals(DIAG_SWITCHES[i][2]));
+        }
+        save(ed);
+    }
+
+    private void fillVersion(LinearLayout body) {
+        LinearLayout c = card();
+        c.setPadding(dp(4), dp(4), dp(4), dp(4));
+        c.addView(kvRow("应用", "高德噜噜"));
+        c.addView(divider(14));
+        c.addView(kvRow("版本", "v" + verName()));
+        c.addView(divider(14));
+        c.addView(kvRow("版本号", String.valueOf(verCode())));
+        c.addView(divider(14));
+        c.addView(kvRow("包名", "com.dsh.amapskinhook"));
+        c.addView(divider(14));
+        c.addView(kvRow("适配高德", "17.06.0.2020"));
+        c.addView(divider(14));
+        c.addView(kvRow("Hook 入口", "AmapSkinHook / Patch16"));
+        body.addView(c, lpFull(14));
+
+        LinearLayout note = card();
+        note.setPadding(dp(16), dp(14), dp(16), dp(14));
+        TextView t = tv("本模块仅作用于本机高德地图进程，所有改动都在内存中完成，不修改高德安装包。\n\n版本规则：修复缺陷不改变版本号，新增功能才递增版本号。\n\n界面：卡片分页（首页 / 扩展 / 我的）+ 独立子页面。", 12.5f, 0xFF4A5060, false);
+        t.setLineSpacing(dp(4), 1f);
+        note.addView(t, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(note, new LinearLayout.LayoutParams(MATCH, WRAP));
+    }
+
+    private int verCode() {
+        try {
+            PackageManager pm = act.getPackageManager();
+            return pm.getPackageInfo(act.getPackageName(), 0).versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    private void fillAbout(LinearLayout body) {
+        body.addView(headerCard(), lpFull(14));
+        LinearLayout c = card();
+        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        TextView t = tv(aboutText(), 13.5f, 0xFF3A404C, false);
+        t.setLineSpacing(dp(5), 1f);
+        t.setTextIsSelectable(true);
+        c.addView(t, new LinearLayout.LayoutParams(MATCH, WRAP));
+        body.addView(c, new LinearLayout.LayoutParams(MATCH, WRAP));
+    }
+
+    private void fillDonate(LinearLayout body) {
+        LinearLayout c = new LinearLayout(act);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        c.setBackground(roundBg(C_CARD, 22));
+        c.setPadding(dp(20), dp(20), dp(20), dp(20));
+
+        Bitmap qr = null;
+        try {
+            InputStream is = act.getAssets().open("donate_qr.png");
+            qr = BitmapFactory.decodeStream(is);
+            is.close();
+        } catch (Throwable ignore) {
+        }
+        if (qr != null) {
+            ImageView iv = new ImageView(act);
+            iv.setImageBitmap(qr);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int s = dp(230);
+            c.addView(iv, new LinearLayout.LayoutParams(s, s));
+        }
+
+        TextView l1 = tv("扫码赞助，助力持续更新", 17, 0xFFC4871A, true);
+        l1.setGravity(Gravity.CENTER);
+        l1.setPadding(0, dp(16), 0, 0);
+        c.addView(l1);
+        TextView l2 = tv("每一份支持都将用于后续版本适配与维护", 13, 0xFF9B8B78, false);
+        l2.setGravity(Gravity.CENTER);
+        l2.setPadding(0, dp(8), 0, 0);
+        c.addView(l2);
+        TextView l3 = tv("感谢支持，赞助完全自愿，不影响任何功能", 11.5f, 0xFFA9A093, false);
+        l3.setGravity(Gravity.CENTER);
+        l3.setPadding(0, dp(6), 0, 0);
+        c.addView(l3);
+        body.addView(c, new LinearLayout.LayoutParams(MATCH, WRAP));
+    }
+
+    // ------------------------------------------------------------------ data
+
+    private String verName() {
+        try {
+            String v = act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName;
+            if (v != null && v.length() > 0) {
+                return v;
+            }
+        } catch (Throwable ignore) {
+        }
+        return "2.0";
+    }
+
+    private String aboutText() {
+        return "高德噜噜 v" + verName() + "\n\n"
+            + "功能\n"
+            + "· 付费皮肤 / 车标 / 语音本地授权改写\n"
+            + "· 开屏广告与运营推荐流精简\n"
+            + "· 本地 VIP 会员状态\n"
+            + "· 适配高德地图 17.06.0.2020\n\n"
+            + "原理\n"
+            + "Hook 高德 AJX3 网络桥 ModuleRequest.fetch / notifyJs / notifyResponse 与 "
+            + "SharedPreferencesImpl$EditorImpl.putString，仅改写进程内数据，不修改安装包。\n\n"
+            + "资源\n"
+            + "皮肤与语音资源全部由高德官方服务器下发，本模块不含任何受版权保护的资源文件。\n\n"
+            + "免责声明\n\n"
+            + "1. 本模块为本地技术研究与学习用途的工具，通过改写高德地图自身进程内的网络响应与本地配置进行功能实验。\n"
+            + "2. 本模块不绕过支付、不生成注册码、不分发他人付费内容，所有皮肤与语音资源均由高德官方服务器下发。\n"
+            + "3. 使用本模块可能造成账号风控、功能异常或违反《高德地图用户协议》，相关后果由使用者自行承担。\n"
+            + "4. 请勿将本模块用于任何商业用途、二次分发或对外传播破解方法。\n"
+            + "5. 继续即表示你已阅读并同意以上条款。";
+    }
+
+    private String runtimeInfo() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("模块    com.dsh.amapskinhook  v").append(verName()).append('\n');
+        sb.append("目标    com.autonavi.minimap（仅主进程）\n");
+        sb.append("入口    AmapSkinHook / Patch16\n");
+        sb.append("资产通道  本地清单注入（LocalAssets，不注册额外 Hook）\n");
+        sb.append("判定      LSPosed 日志搜 LOCAL_ASSETS loaded n=\n");
+        sb.append("实机信号  高德启动时弹出 SKIN_LOCAL_ASSETS: 已加载本地资产 N 项\n");
+        sb.append("清单路径  /data/user/0/com.autonavi.minimap/files/local_assets/local_assets.json\n");
+        sb.append("说明      设置页进程与高德进程隔离，本页不显示实机 Hook 读数\n");
+        sb.append("配置    （以下四项为模块配置默认值，非高德实机读数）\n");
+        sb.append("皮肤    ").append(sp.getString("skin_resource_id", "shuitunlulu")).append('\n');
+        sb.append("车道    ").append(sp.getString("lane_resource_id", "04111111100007739002")).append('\n');
+        sb.append("车标    ").append(sp.getString("carlogo_id", "205601070")).append('\n');
+        sb.append("语音    ").append(sp.getString("voice_id", "1075")).append('\n');
+        int on = 0;
+        StringBuilder off = new StringBuilder();
+        for (int i = 0; i < BOOL_KEYS.length; i++) {
+            String k = BOOL_KEYS[i];
+            boolean d = !("kill_bubble".equals(k) || "debug_log".equals(k));
+            if (sp.getBoolean(k, d)) {
+                on++;
+            } else {
+                if (off.length() > 0) {
+                    off.append(", ");
+                }
+                off.append(k);
+            }
+        }
+        sb.append("开关    已开 ").append(on).append(" 项");
+        if (off.length() > 0) {
+            sb.append(" · 已关 ").append(off);
+        }
+        sb.append('\n');
+        sb.append("日志    /data/user/0/com.autonavi.minimap/files/.amap_skin_lsp.log\n");
+        sb.append("状态    同目录 .amap_skin_lsp_state.json\n\n");
+        sb.append("说明    注入结果请在 LSPosed 日志或 logcat -s AmapSkinLab 核对\n");
+        sb.append("        SKIN_MODULE / MODULE_LOAD / PATCH17_LOAD / ADBLOCK_HOOK 齐全即为正常。");
+        return sb.toString();
+    }
+
+    private void save(SharedPreferences.Editor ed) {
+        try {
+            ed.commit();
+        } catch (Throwable ignore) {
+        }
+        try {
+            File dir = new File(act.getApplicationInfo().dataDir, "shared_prefs");
+            File f = new File(dir, "amap_skin_lab.xml");
+            if (f.exists()) {
+                f.setReadable(true, false);
+            }
+            dir.setExecutable(true, false);
+            dir.setReadable(true, false);
+        } catch (Throwable ignore) {
+        }
+        // Mirror the two home-entry switches into the host's external files
+        // directory: the host process cannot read this module's private SP
+        // (XSharedPreferences returns an empty map on this LSPosed build),
+        // but it can always read its own external app files.
+        String[] paths = {
+            "/sdcard/Android/data/com.autonavi.minimap/files/entry_switches.json",
+            "/sdcard/Download/.amap_skin_entry_switches.json",
+            "/sdcard/.amap_skin_entry_switches.json"
+        };
+        String json = "{\"kill_saojie\":" + sp.getBoolean("kill_saojie", true)
+                + ",\"kill_explore\":" + sp.getBoolean("kill_explore", true) + "}";
+        for (int i = 0; i < paths.length; i++) {
+            try {
+                File f = new File(paths[i]);
+                File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                FileOutputStream out = new FileOutputStream(f);
+                try {
+                    out.write(json.getBytes("UTF-8"));
+                } finally {
+                    out.close();
+                }
+                f.setReadable(true, false);
+                break;
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    private boolean iconHidden() {
+        try {
+            int st = act.getPackageManager().getComponentEnabledSetting(
+                    new ComponentName(act, "com.dsh.amapskinhook.LauncherAlias"));
+            return st == PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void confirmIcon() {
+        final boolean hidden = iconHidden();
+        String msg = hidden
+            ? "恢复后可从启动器正常进入本页。"
+            : "隐藏后桌面不再显示「高德噜噜」。\n\n重新进入本页的方式：\n· LSPosed 管理器 → 模块 → 右上角应用设置\n· 或执行：am start -n com.dsh.amapskinhook/.SettingsActivity\n\n确定隐藏？";
+        new AlertDialog.Builder(act)
+            .setTitle(hidden ? "恢复图标" : "隐藏桌面图标")
+            .setMessage(msg)
+            .setPositiveButton(hidden ? "恢复" : "隐藏", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    try {
+                        ComponentName cn = new ComponentName(act, "com.dsh.amapskinhook.LauncherAlias");
+                        act.getPackageManager().setComponentEnabledSetting(cn,
+                                hidden ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                       : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                PackageManager.DONT_KILL_APP);
+                        SharedPreferences.Editor ed = sp.edit();
+                        ed.putBoolean("icon_hidden", !hidden);
+                        save(ed);
+                        Toast.makeText(act, hidden ? "图标已恢复" : "图标已隐藏，可用 am start 重新进入",
+                                Toast.LENGTH_SHORT).show();
+                        act.recreate();
+                    } catch (Throwable t) {
+                        Toast.makeText(act, "操作失败：" + t, Toast.LENGTH_SHORT).show();
+                    }
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void launchTarget() {
+        try {
+            Intent in = new Intent(Intent.ACTION_MAIN);
+            in.addCategory(Intent.CATEGORY_LAUNCHER);
+            in.setComponent(new ComponentName("com.autonavi.minimap", "com.autonavi.map.activity.SplashActivity"));
+            in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            in.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            act.startActivity(in);
+        } catch (Throwable t) {
+            Toast.makeText(act, "启动失败：" + t
+                    + "\n若是 MIUI 拦截，请到 设置→应用设置→应用管理→高德噜噜→权限→后台弹出界面 选「允许」",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private Bitmap roundIcon(int size) {
+        Bitmap src = null;
+        try {
+            InputStream is = act.getAssets().open("icon.png");
+            src = BitmapFactory.decodeStream(is);
+            is.close();
+        } catch (Throwable ignore) {
+        }
+        if (src == null) {
+            try {
+                Drawable d = act.getPackageManager().getApplicationIcon(act.getPackageName());
+                Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                Canvas c0 = new Canvas(b);
+                d.setBounds(0, 0, size, size);
+                d.draw(c0);
+                src = b;
+            } catch (Throwable ignore) {
+            }
+        }
+        if (src == null) {
+            return null;
+        }
+        Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        BitmapShader sh = new BitmapShader(src, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        Matrix m = new Matrix();
+        float s = Math.max((float) size / src.getWidth(), (float) size / src.getHeight());
+        m.setScale(s, s);
+        sh.setLocalMatrix(m);
+        p.setShader(sh);
+        c.drawCircle(size / 2f, size / 2f, size / 2f, p);
+        return out;
+    }
+}

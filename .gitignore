@@ -1,0 +1,56 @@
+# Signing material & secrets
+work/sign.jks
+*.jks
+*.keystore
+*.pem
+*.p12
+
+# Build outputs & binaries
+*.apk
+*.dex
+*.class
+work/out/
+work/classes_out/
+work/ui_classes/
+work/ui_dex/
+work/ui_smali/
+work/xposed_api_classes/
+work/smali2_ui/
+work/test_out/
+
+# Decompiled host baseline & toolchain (large / environment-specific)
+work/smali*/
+work/amap*/
+work/ajx*/
+work/bak*/
+work/final_check/
+work/apk/
+work/assets/
+work/icon_orig/
+tools/
+tmp/
+searched-images/
+
+# Runtime captures & screenshots
+*.png
+*.jpg
+*.jpeg
+work/w1.xml
+work/w2.xml
+work/window.xml
+work/cur.png
+work/s1.png
+work/s2.png
+work/h1.png
+work/h2.png
+
+# Device dumps with account / location data
+work/local_assets/dump*/
+work/local_assets/diag_*.json
+work/local_assets/nj_*.json
+work/local_assets/resp_*.json
+work/local_assets/voice_info_*.json
+
+# Python caches
+__pycache__/
+*.pyc
