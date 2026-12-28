@@ -9,7 +9,7 @@
 - **原生响应与语音持久化**（`NativeStore`）：挂宿主 `AosResponse.getResponseBodyString` / `getResponseBodyData` AFTER；`shop_native` 驱动；`VoicePin` 持久化已选语音，防止启动回退默认语音；改写 `using/simple`、`ditigal/using/get`、`personalizedNav.ownedList` 及 `SharedPreferences` 中的 `mineSceneCard` / `KEY_DIGITAL_AVATAR_DATA`，使冷启动后「我的 → 我的语音包（领航员）」稳定显示周同学领航员；对周同学会场 `digital/set`（code 95）与 `vassets/use`（code "100000"）拒绝响应做**窗口门控**本地放行。
 - **首页入口清理**（`EntryCleaner`）：隐藏扫街榜卡片、启动模板占位块与「探索」tab；所有视图层清理均限定在首页子树（`MapHomePageContentView` / `NewQuickServiceView` / `QSScrollContainerV2`），不影响「我的」、皮肤详情、商品评价、商城等其他 AJX 页面；只收缩 `AjxList2` 自身高度与裁剪白色底板，保持原生抽屉滑动。
 - **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
-- **设置界面**（`LuluUi`）：首页 / 扩展 / 我的标签与版本信息同步。
+- **设置界面**（`LuluUi`）：首页 / 扩展 / 我的标签与版本信息同步；「关于与支持」提供「加入交流群」入口，点击通过 `mqqapi://card/show_pslcard` 直接跳转 QQ 群 `1105363348`（未安装 QQ 时自动复制群号并提示）。
 
 ## 架构红线
 
@@ -48,7 +48,7 @@ bash work/build_ui_local.sh 2.0.5
 python work/test_local_assets.py
 ```
 
-当前基线：**66 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 158,680 B。
+当前基线：**67 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 160,364 B。
 
 ## 清单与开关
 

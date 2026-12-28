@@ -18,6 +18,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -60,6 +61,9 @@ public final class LuluUi {
     private static final int[] TINTS = {
         0xFFE8F0FF, 0xFFFFE9F0, 0xFFE6F8EE, 0xFFF0EBFF, 0xFFFFF2E0, 0xFFE4F7FA
     };
+
+    private static final String QQ_GROUP_ID = "1105363348";
+    private static final String QQ_PACKAGE = "com.tencent.mobileqq";
 
     // emoji, title, desc, key, default("1"/"0")
     private static final String[][] SWITCHES = {
@@ -104,7 +108,7 @@ public final class LuluUi {
     private static final String GUIDE =
         "高德噜噜增强版 · 使用说明\n\n"
         + "【零、页面导航】\n"
-        + "底部三个标签：首页（功能开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 关于与免责声明 / 版本信息）。\n"
+        + "底部三个标签：首页（功能开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 加入交流群 / 关于与免责声明 / 版本信息）。\n"
         + "点击条目进入独立子页面，顶部左侧「‹ 返回」或系统返回键回到上一级。\n\n"
         + "【一、赞助作者】\n"
         + "「我的」页点击「♡ 赞赏作者」进入赞助页，微信或支付宝扫码赞助；赞助完全自愿，不影响任何功能，所得用于后续版本适配与维护。\n\n"
@@ -147,7 +151,7 @@ public final class LuluUi {
         + "2.0.2 聚焦高德地图 17.06.0.2020 主链，新增赞助支持；已移除 16.20 兼容层及其探针。\n"
         + "2.0.3 设置页改版为卡片分页：底部「首页 / 扩展 / 我的」标签导航 + 独立子页面（使用说明 / 运行环境 / 关于与免责声明 / 赞赏作者），支持页内「‹ 返回」与系统返回键；「运行环境」页保留「打开高德地图」按钮与日志排查提示。\n"
         + "2.0.4 补齐 native 商城详情通道与全语音资源放行：语音包 / 车标 / 车道级入口与商品详情均可免费设置；恢复车道级噜噜皮肤注入，清单内置自包含分发。\n"
-        + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；首页入口清理加固，防扫街榜/探索 tab 复发并清除扫街榜位天气卡片。";
+        + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；领航员与「我的语音包」冷启动保持；首页入口清理加固并清除扫街榜位天气卡片；「关于与支持」新增加入 QQ 交流群（1105363348）。";
 
     private static WeakReference<LuluUi> current;
 
@@ -592,6 +596,13 @@ public final class LuluUi {
             }
         }));
         card.addView(divider(60));
+        card.addView(entryRow("\uD83D\uDC65", "加入交流群", "QQ 群 " + QQ_GROUP_ID + " · 点击直接跳转加入", TINTS[2],
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openQqGroup();
+                    }
+                }));
+        card.addView(divider(60));
         card.addView(entryRow("\u2139\uFE0F", "关于与免责声明", "版本说明、工作原理与免责声明", TINTS[5],
                 new View.OnClickListener() {
                     public void onClick(View v) {
@@ -613,6 +624,57 @@ public final class LuluUi {
         tlp.topMargin = dp(16);
         tip.setLayoutParams(tlp);
         box.addView(tip);
+    }
+
+    /**
+     * Open the QQ group card for the community directly. Falls back to the
+     * legacy mqqwpa scheme, then to copying the group number when QQ is absent.
+     */
+    private void openQqGroup() {
+        String[] schemes = {
+            "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=" + QQ_GROUP_ID
+                + "&card_type=group&source=qrcode",
+            "mqqwpa://im/chat?chat_type=group&uin=" + QQ_GROUP_ID
+                + "&version=1&src_type=web&web_src=null"
+        };
+        PackageManager pm = act.getPackageManager();
+        boolean qqInstalled = false;
+        try {
+            pm.getPackageInfo(QQ_PACKAGE, 0);
+            qqInstalled = true;
+        } catch (Throwable ignored) {
+        }
+        for (int i = 0; i < schemes.length; i++) {
+            try {
+                Intent in = new Intent(Intent.ACTION_VIEW, Uri.parse(schemes[i]));
+                if (qqInstalled) in.setPackage(QQ_PACKAGE);
+                act.startActivity(in);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        for (int i = 0; i < schemes.length; i++) {
+            try {
+                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(schemes[i])));
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        copyQqGroupId();
+    }
+
+    private void copyQqGroupId() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    act.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("QQ群号", QQ_GROUP_ID));
+            }
+            Toast.makeText(act, "QQ 群号 " + QQ_GROUP_ID + " 已复制，请打开 QQ 搜索加入",
+                    Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(act, "QQ 群号：" + QQ_GROUP_ID, Toast.LENGTH_LONG).show();
+        }
     }
 
     // ------------------------------------------------------------------ sub pages

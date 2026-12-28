@@ -130,7 +130,7 @@ def main():
                      for i in range(2, 9)}
     expect_added |= {'com/dsh/amapskinhook/EntryCleaner$%d.smali' % i
                      for i in range(1, 7)}
-    expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 16)}
+    expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 17)}
     check('B1 ADDED exactly LocalAssets + LuluUi UI layer',
           set(added) == expect_added, added)
     check('B2 REMOVED nothing', removed == [], removed)
@@ -245,11 +245,14 @@ def main():
     ui = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'LuluUi.smali'),
               'r', encoding='utf-8').read()
     ui_keys = ['donate_qr.png']
-    dex_labels = ['使用说明', '运行环境', '赞赏作者',
+    dex_labels = ['使用说明', '运行环境', '赞赏作者', '加入交流群',
                   '关于与免责声明', '首页', '扩展', '我的']
     missing = [k for k in dex_labels if k.encode('utf-8') not in d2]
     check('F1 LuluUi.smali carries all four sub pages + tab labels + donate asset',
           all(k in ui for k in ui_keys) and not missing, missing)
+    check('F1b QQ group entry scheme and group number present',
+          '1105363348' in ui and 'mqqapi://card/show_pslcard' in ui
+          and '加入交流群'.encode('utf-8') in d2)
     sa = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'SettingsActivity.smali'),
               'r', encoding='utf-8').read()
     check('F2 SettingsActivity delegates to LuluUi.install / handleBack',
