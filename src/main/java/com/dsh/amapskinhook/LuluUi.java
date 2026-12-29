@@ -95,7 +95,8 @@ public final class LuluUi {
         {"\uD83D\uDCF0", "去猜你喜欢", "剪枝「猜你喜欢」信息流标题与内容块", "kill_feed", "1"},
         {"\uD83C\uDFAE", "去游戏中心", "剪枝游戏中心 / 小游戏 / 游戏推荐 入口", "kill_game", "1"},
         {"\uD83C\uDFC6", "去除扫街榜", "剪枝首页「高德扫街榜」入口与榜单推荐", "kill_saojie", "1"},
-        {"\uD83E\uDDED", "去除探索", "剪枝底部「探索」标签与探索信息流入口", "kill_explore", "1"}
+        {"\uD83E\uDDED", "去除探索", "剪枝底部「探索」标签与探索信息流入口", "kill_explore", "1"},
+        {"\u26A1", "导航帧率解锁", "仅导航态解除引擎限频（默认 60 帧），不影响非导航页面", "frame_rate_unlock", "1"}
     };
 
     // key, label, default("1"/"0") -- used by the runtime diagnostics card and reset.
@@ -113,13 +114,14 @@ public final class LuluUi {
         {"kill_saojie", "\u53bb\u9664\u626b\u8857\u699c", "1"},
         {"kill_explore", "\u53bb\u9664\u63a2\u7d22", "1"},
         {"kill_bubble", "\u5730\u56fe\u8fd0\u8425\u6c14\u6ce1", "0"},
-        {"debug_log", "\u8c03\u8bd5\u65e5\u5fd7", "0"}
+        {"debug_log", "\u8c03\u8bd5\u65e5\u5fd7", "0"},
+        {"frame_rate_unlock", "\u5bfc\u822a\u5e27\u7387\u89e3\u9501", "1"}
     };
 
     private static final String[] BOOL_KEYS = {
         "skin_enable", "seed", "keep_skin", "kill_splash", "kill_ops_feed", "kill_bubble",
         "kill_wallet", "kill_follow", "kill_feed", "kill_game", "kill_saojie",
-        "kill_explore", "debug_log"
+        "kill_explore", "debug_log", "frame_rate_unlock"
     };
 
     private static final String GUIDE =
@@ -171,7 +173,8 @@ public final class LuluUi {
         + "2.0.3 设置页改版为卡片分页：底部「首页 / 扩展 / 我的」标签导航 + 独立子页面（使用说明 / 运行环境 / 关于与免责声明 / 赞赏作者），支持页内「‹ 返回」与系统返回键；「运行环境」页保留「打开高德地图」按钮与日志排查提示。\n"
         + "2.0.4 补齐 native 商城详情通道与全语音资源放行：语音包 / 车标 / 车道级入口与商品详情均可免费设置；恢复车道级噜噜皮肤注入，清单内置自包含分发。\n"
         + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；领航员与「我的语音包」冷启动保持；首页入口清理加固并清除扫街榜位天气卡片；「关于与支持」新增加入 QQ 交流群（1105363348）。\n"
-        + "2.0.6 新增公益免费声明弹窗、GitHub Releases 版本更新联动与作者酷安主页入口（coolapk.com/u/45496385）；加固开屏广告原生通道拦截；导航期间暂停主线程巡检与高频响应扫描以缓解掉帧。";
+        + "2.0.6 新增公益免费声明弹窗、GitHub Releases 版本更新联动与作者酷安主页入口（coolapk.com/u/45496385）；加固开屏广告原生通道拦截；导航期间暂停主线程巡检与高频响应扫描以缓解掉帧。\n"
+        + "2.0.7 新增导航态引擎帧率解锁（默认 60 帧、可用「导航帧率解锁」开关一键回退）；修复导航开始时语音回退小高老师、导航车标回退默认/胖虎的问题；首页扫街榜/天气卡/探索 tab 清理防复发。";
 
     private static WeakReference<LuluUi> current;
 
@@ -1325,7 +1328,8 @@ public final class LuluUi {
             "/sdcard/.amap_skin_entry_switches.json"
         };
         String json = "{\"kill_saojie\":" + sp.getBoolean("kill_saojie", true)
-                + ",\"kill_explore\":" + sp.getBoolean("kill_explore", true) + "}";
+                + ",\"kill_explore\":" + sp.getBoolean("kill_explore", true)
+                + ",\"frame_rate_unlock\":" + sp.getBoolean("frame_rate_unlock", true) + "}";
         for (int i = 0; i < paths.length; i++) {
             try {
                 File f = new File(paths[i]);

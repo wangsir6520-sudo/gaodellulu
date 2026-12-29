@@ -72,10 +72,18 @@ public final class EntryCleaner {
             new ArrayList<CollapseEntry>();
     // Navigation performance guard: skip costly decor scans and home-feed JSON
     // walks while driving navigation is active, keeping frame pacing stable.
+    // On 17.06 the navigation UI is an AJX page hosted inside SplashActivity and
+    // the immersive service only runs for 沉浸导航, so neither Activity name nor
+    // AMapImmerseNaviService can detect ordinary navigation. The AJX request
+    // /ws/user/vassets/using/simple with {"queryScene":"navigation"} is emitted
+    // exactly when navigation starts; that is the primary trigger.
     private static volatile long sNaviActiveUntil;
+    private static volatile long sNavSceneAt;
     private static volatile boolean sNaviServiceActive;
     private static boolean sNaviOptLogged;
+    private static long sNaviVisLogAt;
     private static int sSplashBlockLog;
+    private static int sCarlogoReqLog;
 
     private static final class CollapseEntry {
         final WeakReference<View> view;
@@ -112,8 +120,22 @@ public final class EntryCleaner {
                         }
                         JSONObject opt = new JSONObject(options);
                         String url = opt.optString("url", "");
+                        if (url.indexOf("vassets/using/simple") >= 0
+                                && options.indexOf("queryScene") >= 0
+                                && options.indexOf("navigation") >= 0) {
+                            noteNavScene();
+                        }
                         noteNaviRequest(url);
                         NativeStore.noteUseResource(options);
+                        if (url.indexOf("carLogo") >= 0) {
+                            NativeStore.invalidateActiveLogo();
+                        }
+                        if (url.indexOf("carLogo") >= 0 && sCarlogoReqLog < 12) {
+                            sCarlogoReqLog++;
+                            String compact = url.length() > 110
+                                    ? url.substring(Math.max(0, url.length() - 110)) : url;
+                            note("CARLOGO_REQ " + compact + " optlen=" + options.length());
+                        }
                         if (url.indexOf("digital/set") >= 0
                                 || url.indexOf("carLogo/is_used") >= 0
                                 || url.indexOf("piece/insuit") >= 0
@@ -123,7 +145,24 @@ public final class EntryCleaner {
                         if (url.indexOf("/ws/user/theme/voice/resource/info") >= 0) {
                             String id = queryParam(url, "id");
                             String scene = queryParam(url, "query_scene");
-                            if (id.length() > 0) NativeStore.noteVoiceInfoRequest(id, scene);
+                            boolean auto = isNavigatingFast()
+                                    || System.currentTimeMillis() - sNavSceneAt < 15000L;
+                            if (auto && "123".equals(id)) {
+                                String pid = NativeStore.pinnedVoiceId();
+                                if (pid.length() > 0) {
+                                    String replaced = options.replace("id=123", "id=" + pid);
+                                    if (!replaced.equals(options)) {
+                                        p.args[1] = replaced;
+                                        options = replaced;
+                                        url = url.replace("id=123", "id=" + pid);
+                                        id = pid;
+                                        note("VOICE_INFO_REDIRECT 123 -> " + pid);
+                                    }
+                                }
+                            }
+                            if (id.length() > 0) {
+                                NativeStore.noteVoiceInfoRequest(id, scene, auto);
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -226,13 +265,43 @@ public final class EntryCleaner {
         }
     }
 
+    /** Strict navigation page check: package-prefix or exact suffix only.
+     *  A loose "contains navi" test and URL-only bootstrap signals both fire
+     *  on the home startup traffic (config/voice/navi resources), which used
+     *  to pause the home cleaning and leave 扫街榜/天气/探索 visible. */
+    private static boolean isNaviActivity(Activity a) {
+        if (a == null) return false;
+        String n = a.getClass().getName();
+        if (n.startsWith("com.autonavi.minimap.navi.")) return true;
+        return n.endsWith("NaviActivity") || n.endsWith("NaviGuideActivity")
+                || n.endsWith("NaviMapActivity") || n.endsWith("AMapNaviActivity");
+    }
+
+    /** Navigation start: using/simple is requested with queryScene=navigation
+     *  the moment the route enters driving navigation. On 17.06 the navigation
+     *  UI is an AJX page inside SplashActivity and the immersive service only
+     *  runs for 沉浸导航, so Activity name / service hooks never fire. */
+    private static void noteNavScene() {
+        long now = System.currentTimeMillis();
+        boolean fresh = now - sNavSceneAt > 5000L;
+        sNavSceneAt = now;
+        sNaviActiveUntil = now + 180000L;
+        if (fresh) note("NAV_SCENE navigation window=180s");
+        FrameRateUnlock.onNaviChanged();
+    }
+
+    /** Extend the navigation window on real navigation traffic only after it
+     *  was opened by an explicit navigation start. */
     private static void noteNaviRequest(String url) {
         if (url == null) return;
+        long now = System.currentTimeMillis();
+        if (!sNaviServiceActive && now >= sNaviActiveUntil) return;
         String u = url.toLowerCase(java.util.Locale.ROOT);
         if (u.indexOf("/navi/") >= 0 || u.indexOf("/drivenavi") >= 0
-                || u.indexOf("immersenavi") >= 0 || u.indexOf("carnavi") >= 0
+                || u.indexOf("immersive_navi") >= 0
+                || u.indexOf("immersennavi") >= 0 || u.indexOf("carnavi") >= 0
                 || u.indexOf("/navigation") >= 0 || u.indexOf("navi/route") >= 0) {
-            sNaviActiveUntil = System.currentTimeMillis() + 45000L;
+            sNaviActiveUntil = Math.max(sNaviActiveUntil, now + 120000L);
         }
     }
 
@@ -246,13 +315,40 @@ public final class EntryCleaner {
         if (isNavigatingFast()) return true;
         try {
             Activity a = sLastActivity != null ? sLastActivity : currentActivity();
-            if (a != null) {
-                String n = a.getClass().getName().toLowerCase(java.util.Locale.ROOT);
-                if (n.indexOf("navi") >= 0) return true;
-            }
+            return isNaviActivity(a);
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /** Keep the navigation window honest: while the home subtree is hidden
+     *  (navigation AJX page on top) extend it; once home is visible again and
+     *  the start burst is over, end it so home cleaning resumes immediately. */
+    private static void syncNaviWindow() {
+        if (sNaviServiceActive) return;
+        long now = System.currentTimeMillis();
+        if (now >= sNaviActiveUntil) return;
+        Activity a = sLastActivity != null ? sLastActivity : currentActivity();
+        if (a == null) return;
+        View home;
+        boolean homeShown;
+        try {
+            home = findHomeRoot(a.getWindow().getDecorView());
+            homeShown = home != null && home.isShown();
+        } catch (Throwable t) {
+            return;
+        }
+        if (now - sNaviVisLogAt > 5000L) {
+            sNaviVisLogAt = now;
+            note("NAV_VIS home=" + (home != null) + " shown=" + homeShown
+                    + " left=" + ((sNaviActiveUntil - now) / 1000L) + "s");
+        }
+        if (homeShown && now - sNavSceneAt > 8000L) {
+            sNaviActiveUntil = 0L;
+            note("NAV_SCENE clear (home visible)");
+        } else if (!homeShown) {
+            sNaviActiveUntil = now + 180000L;
+        }
     }
 
     /** Second-layer splash hardening: block the native splash service,
@@ -581,12 +677,16 @@ public final class EntryCleaner {
                 public void run() {
                     try {
                         sTicks++;
+                        syncNaviWindow();
                         // Navigation renders at high frame rate: suspend all
                         // decor traversal and view scans until navigation ends.
                         if (isNavigating()) {
                             if (!sNaviOptLogged) {
                                 sNaviOptLogged = true;
-                                note("NAV_OPT pause decor sync");
+                                note("NAV_OPT pause decor sync src=" + (sNaviServiceActive
+                                        ? "svc" : (isNaviActivity(sLastActivity)
+                                        ? "act:" + sLastActivity.getClass().getName()
+                                        : "url")));
                             }
                             postDecorSync(4000);
                             return;

@@ -1,5 +1,12 @@
 {
   "version": 3,
+  "frame_rate": {
+    "enabled": true,
+    "target_fps": 60,
+    "min_fps": 30,
+    "nav_only": true,
+    "note": "A-stage: navigation-only engine fps clamp; UI switch frame_rate_unlock"
+  },
   "clear_pin_once": "fix-20261226-2",
   "shop_owned": {
     "true_keys": [

@@ -12,8 +12,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 JAVA="tools/jre/jdk-17.0.21.1+2-jre/bin/java.exe"
 APKSIGNER="tools/build-tools/android-14/lib/apksigner.jar"
-VERSION="${1:-2.0.6}"
-OUT_APK="D:/Users/Desktop/高德噜噜${VERSION}_增强版.apk"
+VERSION="${1:-2.0.7}"
+# Optional second argument: build into an isolated trial APK without touching
+# the desktop delivery (used for A-stage frame-rate trials).
+OUT_APK="${2:-D:/Users/Desktop/高德噜噜${VERSION}_增强版.apk}"
 
 if [ -f "$OUT_APK" ]; then
   mkdir -p work/out
@@ -40,7 +42,8 @@ mkdir -p work/ui_classes work/ui_dex work/ui_smali work/xposed_api_classes
   work/java_src/com/dsh/amapskinhook/ShopOwned.java \
   work/java_src/com/dsh/amapskinhook/NativeStore.java \
   work/java_src/com/dsh/amapskinhook/EntryCleaner.java \
-  work/java_src/com/dsh/amapskinhook/ZhouUnlock.java
+  work/java_src/com/dsh/amapskinhook/ZhouUnlock.java \
+  work/java_src/com/dsh/amapskinhook/FrameRateUnlock.java
 "$JAVA" -cp tools/lib/r8.jar com.android.tools.r8.D8 --min-api 26 \
   --lib tools/lib/android.jar --lib tools/lib/json.jar --lib work/xposed_api_classes \
   --output work/ui_dex $(find work/ui_classes -name "*.class")
@@ -63,7 +66,9 @@ python work/fix_dex038.py classes2.dex
 
 # 4. Repack (original bytes except classes2.dex), sign, sync
 python work/set_version.py "$VERSION"
-python work/repack_local.py work/out/ui_local_unsigned.apk
+# Official builds keep the frame_rate manifest section (navigation-only fps
+# unlock, switchable in the UI). LULU_NO_FRAME_RATE=1 strips it for a fallback build.
+LULU_NO_FRAME_RATE="${LULU_NO_FRAME_RATE:-0}" python work/repack_local.py work/out/ui_local_unsigned.apk
 "$JAVA" -jar "$APKSIGNER" sign --ks work/sign.jks --ks-pass pass:${SIGN_KEY_PASS:?set SIGN_KEY_PASS} \
   --key-pass pass:${SIGN_KEY_PASS} --v1-signing-enabled true --v2-signing-enabled true \
   --out "$OUT_APK" work/out/ui_local_unsigned.apk

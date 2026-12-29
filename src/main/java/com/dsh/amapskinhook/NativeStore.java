@@ -97,6 +97,9 @@ public final class NativeStore {
 
     private static final String PIN_FILE =
             "/data/user/0/com.autonavi.minimap/files/.amap_skin_voice_pin.json";
+    /** Persisted active logo written by the original AmapSkinHook.persist(). */
+    private static final String STATE_FILE =
+            "/data/user/0/com.autonavi.minimap/files/.amap_skin_lsp_state.json";
     private static final String ENGINE_CLASS =
             "com.autonavi.jni.voiceip.VoiceIpEngine";
 
@@ -136,6 +139,11 @@ public final class NativeStore {
     private static volatile JSONObject sPinnedVoice;
     private static volatile long sPinLoadedAt;
     private static volatile boolean sPinApplied;
+    /** Active carlogo (active.logo from STATE_FILE), refreshed at most every 2s. */
+    private static volatile JSONObject sActiveLogo;
+    private static volatile long sActiveLogoAt;
+    /** Test seam: when set, loadActiveLogo() returns it without touching disk. */
+    static JSONObject sActiveLogoOverride;
     /** Keep digital/set + vassets/use accepted while the pinned pilot is replayed. */
     private static volatile long sDigitalKeepUntil;
     private static final List<WeakReference<Object>> sPrefs =
@@ -146,9 +154,28 @@ public final class NativeStore {
 
     /** Called by EntryCleaner when the AJX request url is voice/resource/info. */
     static void noteVoiceInfoRequest(String id, String scene) {
+        noteVoiceInfoRequest(id, scene, false);
+    }
+
+    /**
+     * @param auto true when the request is an automatic query while navigation
+     *     starts (using/simple queryScene=navigation is followed within ~0.4 s
+     *     by voice/resource/info?id=123&query_scene=change). That query asks
+     *     for the stored default voice 123 and must NOT be treated as the user
+     *     switching back to 小高老师, otherwise navigation silently drops the
+     *     pinned 周同学 voice.
+     */
+    static void noteVoiceInfoRequest(String id, String scene, boolean auto) {
         if (id == null || id.length() == 0) return;
         if ("change".equals(scene)) {
             if ("123".equals(id)) {
+                if (auto) {
+                    JSONObject pin = loadPin();
+                    if (pin != null) {
+                        note("VOICE_KEEP_PIN_AUTO123 id=" + pin.optString("id", ""));
+                    }
+                    return;
+                }
                 // User explicitly picked the default digital voice: drop the pin.
                 clearPin();
                 return;
@@ -185,6 +212,50 @@ public final class NativeStore {
     /** Open a short allow window around a setup/use request. */
     public static void noteDenyWindow() {
         sDenyWindowUntil = System.currentTimeMillis() + 5000;
+    }
+
+    /** Current pinned voice id, or "" when none / default. */
+    static String pinnedVoiceId() {
+        JSONObject pin = loadPin();
+        if (pin == null) return "";
+        String id = pin.optString("id", "");
+        return "123".equals(id) ? "" : id;
+    }
+
+    /**
+     * Test/restore helper: when no pin file exists yet, import an externally
+     * staged JSON from the host's external files dir (adb push). Never
+     * overwrites an existing user selection.
+     */
+    static void importSeedPin() {
+        try {
+            File pin = new File(PIN_FILE);
+            if (pin.isFile() && pin.length() > 8) return;
+            File seed = new File(
+                    "/sdcard/Android/data/com.autonavi.minimap/files/voice_pin_seed.json");
+            if (!seed.isFile()) return;
+            byte[] buf = new byte[(int) seed.length()];
+            FileInputStream in = new FileInputStream(seed);
+            int off = 0;
+            try {
+                while (off < buf.length) {
+                    int r = in.read(buf, off, buf.length - off);
+                    if (r <= 0) break;
+                    off += r;
+                }
+            } finally {
+                in.close();
+            }
+            JSONObject o = new JSONObject(new String(buf, 0, off, "UTF-8"));
+            if (o.optString("id", "").length() == 0) return;
+            writePin(o);
+            sPinnedVoice = o;
+            sPinLoadedAt = System.currentTimeMillis();
+            note("VOICE_PIN_SEEDED id=" + o.optString("id", "")
+                    + " name=" + o.optString("name", ""));
+        } catch (Throwable t) {
+            note("VOICE_PIN_SEED_ERR " + t);
+        }
     }
 
     /**
@@ -240,6 +311,7 @@ public final class NativeStore {
     /** Called from LocalAssets.install() once the host ClassLoader is resolved. */
     public static synchronized void install(final ClassLoader cl, String manifestText) {
         configure(manifestText);
+        importSeedPin();
         if (!sEnabled) {
             note("NATIVE_STORE disabled by manifest");
             return;
@@ -1052,34 +1124,207 @@ public final class NativeStore {
     private static String usingSimplePatch(String body) {
         try {
             JSONObject pin = loadPin();
-            if (pin == null) return null;
-            String id = pin.optString("id", "");
-            if (id.length() == 0 || "123".equals(id)) return null;
+            String pinId = pin == null ? "" : pin.optString("id", "");
+            if (pinId.length() == 0 || "123".equals(pinId)) pin = null;
+            JSONObject logo = loadActiveLogo();
+            String logoId = logo == null ? "" : logo.optString("id", "");
+            if (logoId.length() == 0) logo = null;
+            if (pin == null && logo == null) return null;
             JSONObject root = new JSONObject(body);
             JSONObject data = root.optJSONObject("data");
             if (data == null) return null;
             JSONArray list = data.optJSONArray("list");
             if (list == null) return null;
             boolean changed = false;
+            boolean voiceChanged = false;
+            boolean logoChanged = false;
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null) continue;
-                if (item.optInt("resourceType", -1) == 2
+                int rt = item.optInt("resourceType", -1);
+                if (rt == 2 && pin != null
                         && "123".equals(item.optString("resourceID", ""))) {
-                    item.put("resourceID", id);
+                    item.put("resourceID", pinId);
                     changed = true;
+                    voiceChanged = true;
+                } else if (rt == 6 && logo != null) {
+                    if (applySimpleCarlogo(item, logo)) {
+                        changed = true;
+                        logoChanged = true;
+                    }
                 }
             }
             if (!changed) return null;
             String out = root.toString();
+            if (out.equals(body)) return null;
             if (sLogCount < sLogLimit) {
                 sLogCount++;
-                note("NATIVE_STORE USING_SIMPLE_PIN 123 -> " + id);
+                if (voiceChanged) note("NATIVE_STORE USING_SIMPLE_PIN 123 -> " + pinId);
+                if (logoChanged) note("NATIVE_STORE USING_SIMPLE_CARLOGO -> " + logoId);
             }
-            return out.equals(body) ? null : out;
+            return out;
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** Read active.logo from the state file written by the original AmapSkinHook. */
+    private static JSONObject loadActiveLogo() {
+        if (sActiveLogoOverride != null) return sActiveLogoOverride;
+        long now = System.currentTimeMillis();
+        if (now - sActiveLogoAt < 2000L) return sActiveLogo;
+        sActiveLogoAt = now;
+        try {
+            File f = new File(STATE_FILE);
+            if (!f.isFile()) { sActiveLogo = null; return null; }
+            byte[] buf = new byte[(int) f.length()];
+            FileInputStream in = new FileInputStream(f);
+            int off = 0;
+            try {
+                while (off < buf.length) {
+                    int r = in.read(buf, off, buf.length - off);
+                    if (r <= 0) break;
+                    off += r;
+                }
+            } finally {
+                in.close();
+            }
+            JSONObject state = new JSONObject(new String(buf, 0, off, "UTF-8"));
+            JSONObject active = state.optJSONObject("active");
+            JSONObject logo = active == null ? null : active.optJSONObject("logo");
+            if (logo == null || logo.optString("id", "").length() == 0) {
+                sActiveLogo = null;
+                return null;
+            }
+            sActiveLogo = logo;
+            return logo;
+        } catch (Throwable t) {
+            sActiveLogo = null;
+            return null;
+        }
+    }
+
+    /** Called when a carLogo request is seen; next using/simple re-reads state. */
+    static void invalidateActiveLogo() {
+        sActiveLogoAt = 0L;
+        sActiveLogo = null;
+    }
+
+    /** carlogoID -> completeCarID for the six Chouchou 典藏车标. */
+    private static String completeCarId(String carlogoId) {
+        if ("158411167".equals(carlogoId)) return "5900194";
+        if ("162012004".equals(carlogoId)) return "5100261";
+        if ("191400523".equals(carlogoId)) return "5200242";
+        if ("188001442".equals(carlogoId)) return "7000015";
+        if ("188301511".equals(carlogoId)) return "5100262";
+        if ("188301523".equals(carlogoId)) return "5100263";
+        return null;
+    }
+
+    private static JSONObject deepCopy(JSONObject o) {
+        try {
+            return new JSONObject(o.toString());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void putNum(JSONObject o, String k, String id) {
+        try {
+            o.put(k, Long.parseLong(id));
+        } catch (Throwable t) {
+            o.put(k, id);
+        }
+    }
+
+    /**
+     * /ws/user/vassets/using/simple reports the server-side active carlogo in
+     * its resourceType=6 entry. The server never committed the module's paid
+     * carlogo, so during navigation the client re-syncs that entry (胖虎 /
+     * default) and drops the user's chosen 周同学 carlogo. Rewrite the entry to
+     * active.logo from the state file (carlogoInfo + detail + resourceID).
+     */
+    private static boolean applySimpleCarlogo(JSONObject item, JSONObject logo) {
+        if (item == null || logo == null) return false;
+        String target = logo.optString("id", "");
+        if (target.length() == 0 || "0".equals(target)) return false;
+        boolean changed = false;
+        String old = item.optString("resourceID", "");
+        if (!target.equals(old)) {
+            item.put("resourceID", target);
+            changed = true;
+        }
+        JSONObject ci = item.optJSONObject("carlogoInfo");
+        if (ci != null) {
+            java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<String>();
+            Iterator<String> it = ci.keys();
+            while (it.hasNext()) keys.add(it.next());
+            JSONArray rt = logo.optJSONArray("route_type");
+            if (rt != null) {
+                for (int i = 0; i < rt.length(); i++) {
+                    JSONObject r = rt.optJSONObject(i);
+                    if (r != null) keys.add(String.valueOf(r.optInt("route", 0)));
+                }
+            }
+            if (keys.isEmpty()) keys.add("0");
+            for (String k : keys) {
+                JSONObject cur = ci.optJSONObject(k);
+                if (cur != null && target.equals(cur.optString("id", ""))) continue;
+                JSONObject nv = deepCopy(logo);
+                if (nv == null) continue;
+                ci.put(k, nv);
+                changed = true;
+            }
+        }
+        JSONObject det = item.optJSONObject("detail");
+        if (det != null) {
+            boolean idChanged = false;
+            if (!target.equals(det.optString("carlogoID", ""))) {
+                putNum(det, "carlogoID", target);
+                String cc = completeCarId(target);
+                if (cc != null) putNum(det, "completeCarID", cc);
+                idChanged = true;
+            }
+            String nm = logo.optString("name", "");
+            if (nm.length() > 0 && !nm.equals(det.optString("name", ""))) {
+                det.put("name", nm);
+                idChanged = true;
+            }
+            JSONObject ex = det.optJSONObject("extra");
+            if (ex != null) {
+                if (!target.equals(ex.optString("carlogoID", ""))) {
+                    putNum(ex, "carlogoID", target);
+                    idChanged = true;
+                }
+                JSONObject cr = ex.optJSONObject("carLogoResource");
+                if (cr == null) {
+                    cr = new JSONObject();
+                    ex.put("carLogoResource", cr);
+                }
+                String res = logo.optString("resource", "");
+                if (res.length() > 0 && !res.equals(cr.optString("resource", ""))) {
+                    cr.put("resource", res);
+                    idChanged = true;
+                }
+                String ll = logo.optString("list_logo", "");
+                if (ll.length() > 0 && !ll.equals(cr.optString("listLogo", ""))) {
+                    cr.put("listLogo", ll);
+                    idChanged = true;
+                }
+                String di = logo.optString("dynamic_img", "");
+                if (di.length() > 0 && !di.equals(cr.optString("dynamicImg", ""))) {
+                    cr.put("dynamicImg", di);
+                    idChanged = true;
+                }
+                String md5 = logo.optString("resource_version", "");
+                if (md5.length() > 0 && !md5.equals(cr.optString("md5", ""))) {
+                    cr.put("md5", md5);
+                    idChanged = true;
+                }
+            }
+            if (idChanged) changed = true;
+        }
+        return changed;
     }
 
     /**

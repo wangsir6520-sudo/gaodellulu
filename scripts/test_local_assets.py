@@ -25,7 +25,10 @@ APKSIGNER = os.path.join(ROOT, 'tools', 'build-tools', 'android-14', 'lib', 'apk
 ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
-APK = 'D:/Users/Desktop/高德噜噜2.0.6_增强版.apk'
+TRIAL = os.environ.get('LULU_TEST_APK')
+EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.7')
+EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14}[EXPECT_VERSION]
+APK = TRIAL or 'D:/Users/Desktop/高德噜噜%s_增强版.apk' % EXPECT_VERSION
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
 
@@ -88,8 +91,8 @@ def main():
     check('A3 classes2.dex DEX 038 header (adler32/sha1/file_size)',
           ok and d2[:8] == b'dex\n038\x00', d2[:8])
     m = z.read('AndroidManifest.xml')
-    check('A4 manifest versionName 2.0.6 / versionCode 13',
-          '2.0.6'.encode('utf-16le') in m and struct.pack('<I', 13) in m)
+    check('A4 manifest versionName %s / versionCode %d' % (EXPECT_VERSION, EXPECT_CODE),
+          EXPECT_VERSION.encode('utf-16le') in m and struct.pack('<I', EXPECT_CODE) in m)
     check('A4b manifest declares INTERNET for GitHub update checks',
           'android.permission.INTERNET'.encode('utf-16le') in m
           and 'uses-permission'.encode('utf-16le') in m)
@@ -105,10 +108,19 @@ def main():
     check('A6 apksigner v2 + v3 verifies',
           rc == 0 and 'v2 scheme (APK Signature Scheme v2): true' in out
           and 'v3 scheme (APK Signature Scheme v3): true' in out)
-    check('A8 bundled manifest shipped in APK and identical to work copy',
-          'assets/local_assets.json' in z.namelist()
-          and z.read('assets/local_assets.json') == open(MANIFEST, 'rb').read(),
-          len(z.read('assets/local_assets.json')) if 'assets/local_assets.json' in z.namelist() else 'missing')
+    # Official 2.0.7 builds ship the frame_rate section; only a fallback
+    # build made with LULU_NO_FRAME_RATE=1 strips it from the bundled manifest.
+    work_obj = json.loads(open(MANIFEST, 'r', encoding='utf-8').read())
+    if os.environ.get('LULU_NO_FRAME_RATE', '0') == '1':
+        work_obj.pop('frame_rate', None)
+    bm = z.read('assets/local_assets.json') if 'assets/local_assets.json' in z.namelist() else b''
+    try:
+        bm_obj = json.loads(bm.decode('utf-8'))
+    except Exception:
+        bm_obj = None
+    check('A8 bundled manifest shipped in APK and matches work copy',
+          bm_obj == work_obj and (('frame_rate' in bm_obj) == ('frame_rate' in work_obj)),
+          len(bm) if bm else 'missing')
 
     # ---------------- B. minimal diff vs 2.0 baseline ----------------
     tmpdex = os.path.join(OUT, 'local_delivery_classes2.dex')
@@ -135,6 +147,11 @@ def main():
                      for i in range(1, 13)}
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 26)}
     expect_added.add('com/dsh/amapskinhook/LuluUi$17$1.smali')
+    # FrameRateUnlock is compiled into both builds; only the trial manifest
+    # carries the frame_rate section that enables it.
+    expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$FpsHook.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$FpsTick.smali'}
     check('B1 ADDED exactly LocalAssets + LuluUi UI layer',
           set(added) == expect_added, added)
     check('B2 REMOVED nothing', removed == [], removed)
@@ -270,6 +287,51 @@ def main():
           and 'tryShowSplashView'.encode('utf-8') in d2
           and 'NAV_OPT pause decor sync'.encode('utf-8') in d2
           and 'isNavigatingFast'.encode('utf-8') in d2)
+    # ---- FR. A-stage navigation frame-rate unlock (trial build only) ----
+    if TRIAL:
+        fdir = os.path.join(bd, 'com', 'dsh', 'amapskinhook')
+        frp = os.path.join(fdir, 'FrameRateUnlock.smali')
+        hookp = os.path.join(fdir, 'FrameRateUnlock$FpsHook.smali')
+        tickp = os.path.join(fdir, 'FrameRateUnlock$FpsTick.smali')
+        check('FR1 FrameRateUnlock + 2 named nested classes, no anonymous class',
+              all(os.path.isfile(p) for p in (frp, hookp, tickp))
+              and not os.path.isfile(os.path.join(fdir, 'FrameRateUnlock$1.smali')))
+        fr_smali = open(frp, 'r', encoding='utf-8').read() if os.path.isfile(frp) else ''
+        fhook = open(hookp, 'r', encoding='utf-8').read() if os.path.isfile(hookp) else ''
+        check('FR2 navigation-only gate, parameter rewrite only (no setResult)',
+              'isNavigatingFast' in fr_smali and 'isNavigatingFast' in fhook
+              and 'hookAllMethods' in fr_smali
+              and 'setResult' not in fr_smali and 'setResult' not in fhook)
+        check('FR3 hook table covers engine/controller/AJX fps setters + userAction',
+              all(k in fr_smali for k in ('setRenderFps', 'setViewRenderFps',
+                                          'setMaxFps', 'setMinFps',
+                                          'setFpsControllerEnable', 'setInUserAction',
+                                          'setMapFps', 'setRenderFpsOfDropFrame')))
+        check('FR4 installed once from LocalAssets, after EntryCleaner',
+              la.count('FrameRateUnlock;->install') == 1
+              and la.index('EntryCleaner;->install') < la.index('FrameRateUnlock;->install'))
+        ec_s = open(os.path.join(fdir, 'EntryCleaner.smali'), 'r', encoding='utf-8').read()
+        check('FR5 immediate lift on navigation request',
+              'FrameRateUnlock;->onNaviChanged' in ec_s)
+        fr_java = open(os.path.join(ROOT, 'work', 'java_src', 'com', 'dsh',
+                                    'amapskinhook', 'FrameRateUnlock.java'),
+                       'r', encoding='utf-8').read()
+        ui_src = open(os.path.join(ROOT, 'work', 'java_src', 'com', 'dsh',
+                                   'amapskinhook', 'LuluUi.java'),
+                      'r', encoding='utf-8').read()
+        check('FR6 manifest section + UI switch + host-readable mirror',
+              isinstance(man.get('frame_rate'), dict)
+              and man['frame_rate'].get('enabled') is True
+              and man['frame_rate'].get('nav_only') is True
+              and '"frame_rate_unlock"' in ui_src
+              and 'entry_switches.json' in fr_java
+              and '"frame_rate_unlock"' in fr_java)
+        check('FR7 no native-layer / VMap / surface / biz hooks in A-stage',
+              all(k not in fr_smali for k in ('nativeSetRenderFps',
+                                              'VMapSceneWrapper',
+                                              'setFrameRate',
+                                              'setBusinessDataParamater')))
+
     sa = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'SettingsActivity.smali'),
               'r', encoding='utf-8').read()
     check('F2 SettingsActivity delegates to LuluUi.install / handleBack',
@@ -451,7 +513,7 @@ def main():
     cp = tc + ';' + ANDROID_JAR + ';' + JSON_JAR
     for test in ('LocalAssetsTest', 'ShopOwnedTest', 'NativeStoreTest',
                  'EntryCleanerTest', 'ChainTest', 'ZhouUnlockTest',
-                 'LuluUiUpdateTest'):
+                 'LuluUiUpdateTest', 'FrameRateUnlockTest'):
         rc, out = run([JAVA, '-cp', cp, 'com.dsh.amapskinhook.' + test], allow_fail=True)
         tail = out.strip().splitlines()
         check('E2 JVM test %s' % test,

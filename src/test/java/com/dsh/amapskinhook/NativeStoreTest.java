@@ -248,6 +248,55 @@ public final class NativeStoreTest {
         ok(NativeStore.patch(usingOut) == null, "using/get patch is idempotent");
         pinField.set(null, null);
 
+        // using/simple resourceType=6 must report the module's chosen carlogo
+        // (state active.logo) instead of the server-side default (胖虎).
+        NativeStore.sActiveLogoOverride = new JSONObject("{\"id\":162012004,"
+                + "\"name\":\"周同学|晴空序曲\",\"logo_status\":1,\"logo_type\":3,"
+                + "\"resource\":\"https://popular-car.amap.com/carlogo/amap/sunny.zip?ver=1\","
+                + "\"resource_version\":\"abc123\","
+                + "\"list_logo\":\"https://vassets.amap.com/list.png\","
+                + "\"dynamic_img\":\"https://vassets.amap.com/dyn.gif\","
+                + "\"route_type\":[{\"route\":0},{\"route\":2},{\"route\":3},"
+                + "{\"route\":7},{\"route\":11},{\"route\":12}]}");
+        String simpleCar = "{\"code\":\"1\",\"data\":{\"list\":["
+                + "{\"resourceID\":\"101\",\"resourceType\":4,\"usingTime\":1},"
+                + "{\"resourceID\":\"888\",\"resourceType\":2,\"usingTime\":2},"
+                + "{\"resourceID\":\"24200117\",\"resourceType\":6,\"is3D\":true,"
+                + "\"carlogoInfo\":{\"0\":{\"id\":24200117,\"name\":\"我不是胖虎导航车标\"},"
+                + "\"11\":{\"id\":24200117,\"name\":\"我不是胖虎导航车标\"}},"
+                + "\"detail\":{\"id\":888888,\"name\":\"我不是胖虎导航车标\","
+                + "\"completeCarID\":888888,\"carlogoID\":24200117,"
+                + "\"extra\":{\"carlogoID\":24200117,\"carLogoResource\":{"
+                + "\"resource\":\"https://popular-car.amap.com/carlogo/amap/panghu.zip\"}}}}]}}";
+        String simpleCarOut = NativeStore.patch(simpleCar);
+        ok(simpleCarOut != null, "using/simple carlogo entry patched");
+        JSONObject carItem = new JSONObject(simpleCarOut).optJSONObject("data")
+                .optJSONArray("list").optJSONObject(2);
+        ok("162012004".equals(carItem.optString("resourceID")),
+                "using/simple carlogo resourceID -> active logo");
+        JSONObject ci0 = carItem.optJSONObject("carlogoInfo").optJSONObject("0");
+        JSONObject ci12 = carItem.optJSONObject("carlogoInfo").optJSONObject("12");
+        ok(ci0 != null && ci0.optInt("id") == 162012004
+                && "https://popular-car.amap.com/carlogo/amap/sunny.zip?ver=1"
+                        .equals(ci0.optString("resource")),
+                "using/simple carlogoInfo rebuilt from active.logo");
+        ok(ci12 != null && ci12.optInt("id") == 162012004,
+                "using/simple carlogoInfo route_type keys covered");
+        JSONObject carDet = carItem.optJSONObject("detail");
+        ok(carDet.optInt("carlogoID") == 162012004
+                && carDet.optInt("completeCarID") == 5100261
+                && "周同学|晴空序曲".equals(carDet.optString("name")),
+                "using/simple carlogo detail id / completeCarID / name aligned");
+        JSONObject carRes = carDet.optJSONObject("extra")
+                .optJSONObject("carLogoResource");
+        ok("https://popular-car.amap.com/carlogo/amap/sunny.zip?ver=1"
+                        .equals(carRes.optString("resource"))
+                && "abc123".equals(carRes.optString("md5"))
+                && "https://vassets.amap.com/list.png".equals(carRes.optString("listLogo")),
+                "using/simple carlogo detail resource/md5/listLogo aligned");
+        ok(NativeStore.patch(simpleCarOut) == null, "using/simple carlogo patch idempotent");
+        NativeStore.sActiveLogoOverride = null;
+
         System.out.println("ALL NATIVE STORE TESTS PASSED (" + checks + " checks)");
     }
 }

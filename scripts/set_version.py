@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Rewrite binary AndroidManifest.xml: versionName 2.0 -> 2.0.6, versionCode 7 -> 13,
+"""Rewrite binary AndroidManifest.xml: versionName 2.0 -> 2.0.7, versionCode 7 -> 14,
 and ensure android.permission.INTERNET is declared (needed for GitHub update checks).
 
 Operates on the AXML string pool and inserts a uses-permission element when
@@ -14,10 +14,10 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'orig', 'app.apk')
 OUT = os.path.join(ROOT, 'version', 'AndroidManifest.xml')
 OLD_NAME = '2.0'
-NEW_NAME = sys.argv[1] if len(sys.argv) > 1 else '2.0.6'
+NEW_NAME = sys.argv[1] if len(sys.argv) > 1 else '2.0.7'
 OLD_CODE = 7
 NEW_CODE = {'2.0.1': 8, '2.0.2': 9, '2.0.3': 10, '2.0.4': 11,
-            '2.0.5': 12, '2.0.6': 13}[NEW_NAME]
+            '2.0.5': 12, '2.0.6': 13, '2.0.7': 14}[NEW_NAME]
 INTERNET = 'android.permission.INTERNET'
 
 u16 = lambda d, p: struct.unpack_from('<H', d, p)[0]

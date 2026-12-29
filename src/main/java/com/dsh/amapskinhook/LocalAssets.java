@@ -114,6 +114,10 @@ public final class LocalAssets {
                 warn("LOCAL_ASSETS empty manifest");
                 return;
             }
+            // An older external manifest pushed before frame_rate existed wins
+            // over the bundled copy. Merge the bundled frame_rate section when
+            // the external one lacks it, so trial builds stay self-contained.
+            text = mergeBundledFrameRate(text);
             // Store-page owned refinement. AFTER hook on the module's own
             // rewriteResponses(); forceOwned() has already consumed the raw
             // body, so the owned==true early-return red line is untouched.
@@ -126,6 +130,7 @@ public final class LocalAssets {
             if (host != null) {
                 NativeStore.install(host, text);
                 EntryCleaner.install(host);
+                FrameRateUnlock.install(host, text);
             } else {
                 // onPackageReady() runs before the host Application is attached;
                 // neither the callback thread's context loader nor
@@ -240,6 +245,35 @@ public final class LocalAssets {
         }
     }
 
+    /**
+     * If the selected manifest has no frame_rate section, copy the one from the
+     * module's bundled manifest. Official builds ship no frame_rate section at
+     * all, so this is a no-op for them; trial builds stay enabled even when a
+     * stale external manifest without the section is present on the device.
+     */
+    private static String mergeBundledFrameRate(String text) {
+        try {
+            JSONObject root = new JSONObject(text);
+            if (root.has("frame_rate")) return text;
+            String bundled = bundledManifest();
+            if (bundled == null) {
+                // onPackageReady() runs before the Application exists, so the
+                // module APK is not reachable yet. Retry once on the main
+                // looper (every install step is idempotent) and merge then.
+                info("LOCAL_ASSETS bundled not ready, retry for frame_rate merge");
+                scheduleRetry();
+                return text;
+            }
+            JSONObject fr = new JSONObject(bundled).optJSONObject("frame_rate");
+            if (fr == null) return text;
+            root.put("frame_rate", fr);
+            info("LOCAL_ASSETS merged bundled frame_rate");
+            return root.toString();
+        } catch (Throwable t) {
+            warn("LOCAL_ASSETS_MERGE_FR_ERROR " + t);
+            return text;
+        }
+    }
     /** Read the manifest shipped inside the module APK itself. */
     private static String bundledManifest() {
         // Route 1: framework AssetManager via createPackageContext (no path guessing).

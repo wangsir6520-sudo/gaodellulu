@@ -78,6 +78,18 @@ def main():
         # LocalAssets releases it into the host's own external/private files dir.
         if BUNDLED_ENTRY not in zin.namelist() and os.path.isfile(BUNDLED_MANIFEST):
             data = open(BUNDLED_MANIFEST, 'rb').read()
+            # Official builds ship the frame_rate section (A-stage navigation-only
+            # fps unlock, switchable via frame_rate_unlock). LULU_NO_FRAME_RATE=1
+            # strips it to produce a fallback build without the unlock.
+            if os.environ.get('LULU_NO_FRAME_RATE', '0') == '1':
+                try:
+                    import json
+                    m = json.loads(data.decode('utf-8'))
+                    if m.pop('frame_rate', None) is not None:
+                        data = json.dumps(m, ensure_ascii=False, indent=2).encode('utf-8')
+                        print('BUNDLED MANIFEST stripped frame_rate (fallback build)')
+                except Exception as e:
+                    raise SystemExit('manifest strip failed: %s' % e)
             zi = zipfile.ZipInfo(BUNDLED_ENTRY, date_time=(2026, 12, 26, 0, 0, 0))
             zi.create_system = 3
             zi.external_attr = 0o644 << 16
