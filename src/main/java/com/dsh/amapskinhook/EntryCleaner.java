@@ -70,6 +70,12 @@ public final class EntryCleaner {
     private static int sSaojieListHeight = -1;
     private static final List<CollapseEntry> sCollapseBackup =
             new ArrayList<CollapseEntry>();
+    // Navigation performance guard: skip costly decor scans and home-feed JSON
+    // walks while driving navigation is active, keeping frame pacing stable.
+    private static volatile long sNaviActiveUntil;
+    private static volatile boolean sNaviServiceActive;
+    private static boolean sNaviOptLogged;
+    private static int sSplashBlockLog;
 
     private static final class CollapseEntry {
         final WeakReference<View> view;
@@ -106,6 +112,7 @@ public final class EntryCleaner {
                         }
                         JSONObject opt = new JSONObject(options);
                         String url = opt.optString("url", "");
+                        noteNaviRequest(url);
                         NativeStore.noteUseResource(options);
                         if (url.indexOf("digital/set") >= 0
                                 || url.indexOf("carLogo/is_used") >= 0
@@ -148,6 +155,7 @@ public final class EntryCleaner {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     try {
+                        if (isNavigatingFast()) return;
                         View v = (View) p.thisObject;
                         if (isHiddenByUs(v)) {
                             p.setResult(null);
@@ -207,11 +215,158 @@ public final class EntryCleaner {
         } catch (Throwable ignored) {
             // Main Activity may not be loaded yet; ActivityThread fallback covers it.
         }
+        installSplashHardening(cl);
+        installNaviStateHooks(cl);
         if (any) {
             sInstalled = true;
             sLastRefresh = 0;
             postDecorSync(200);
-            note("ENTRY_CLEANER installed saojie=" + killSaojie() + " explore=" + killExplore());
+            note("ENTRY_CLEANER installed saojie=" + killSaojie()
+                    + " explore=" + killExplore() + " splashHard=true naviOpt=true");
+        }
+    }
+
+    private static void noteNaviRequest(String url) {
+        if (url == null) return;
+        String u = url.toLowerCase(java.util.Locale.ROOT);
+        if (u.indexOf("/navi/") >= 0 || u.indexOf("/drivenavi") >= 0
+                || u.indexOf("immersenavi") >= 0 || u.indexOf("carnavi") >= 0
+                || u.indexOf("/navigation") >= 0 || u.indexOf("navi/route") >= 0) {
+            sNaviActiveUntil = System.currentTimeMillis() + 45000L;
+        }
+    }
+
+    /** Fast navigation check (flags only, no reflection / view traversal). */
+    public static boolean isNavigatingFast() {
+        return sNaviServiceActive || System.currentTimeMillis() < sNaviActiveUntil;
+    }
+
+    /** Full navigation check including current Activity name. */
+    public static boolean isNavigating() {
+        if (isNavigatingFast()) return true;
+        try {
+            Activity a = sLastActivity != null ? sLastActivity : currentActivity();
+            if (a != null) {
+                String n = a.getClass().getName().toLowerCase(java.util.Locale.ROOT);
+                if (n.indexOf("navi") >= 0) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** Second-layer splash hardening: block the native splash service,
+     *  container draw and alimama/ajx splash channels that can survive the
+     *  original linkage-message patch on a cold start. */
+    private static void installSplashHardening(ClassLoader cl) {
+        XC_MethodHook voidBlock = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    p.setResult(null);
+                    if (sSplashBlockLog < 16) {
+                        sSplashBlockLog++;
+                        note("SPLASH_HARD_BLOCK " + p.method.getName());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        XC_MethodHook falseBlock = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    p.setResult(Boolean.FALSE);
+                    if (sSplashBlockLog < 16) {
+                        sSplashBlockLog++;
+                        note("SPLASH_HARD_BLOCK " + p.method.getName());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        XC_MethodHook emptyBlock = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    p.setResult("");
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        XC_MethodHook containerBlock = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    View v = (View) p.thisObject;
+                    if (v.getVisibility() != View.GONE) v.setVisibility(View.GONE);
+                    p.setResult(null);
+                    if (sSplashBlockLog < 16) {
+                        sSplashBlockLog++;
+                        note("SPLASH_HARD_BLOCK container");
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        String svc = "com.autonavi.minimap.impl.SplashScreenServiceImpl";
+        hookSplashMethods(cl, svc, voidBlock,
+                "tryShowSplashView", "showSplashMaskView", "fetchRealTime",
+                "setSplashDrawable");
+        hookSplashMethods(cl, svc, falseBlock,
+                "addContinueLaunchMaskView", "isSplashShowing");
+        hookSplashMethods(cl, svc, emptyBlock, "getLinkageMsg");
+        hookSplashMethods(cl, "com.autonavi.minimap.component.SplashContainerView",
+                containerBlock, "dispatchDraw", "doExistAnim");
+        hookSplashMethods(cl, "com.autonavi.minimap.SplashViewManager",
+                voidBlock, "startAd", "addAssistViewWithVideo");
+        hookSplashMethods(cl, "com.autonavi.minimap.splashscreen.ajx.NativesModuleSplashScreen",
+                voidBlock, "setSplashTransitionListener", "setSplashTransitionReady",
+                "notifyLinkageMsgRenderComplete");
+        note("SPLASH_HARDEN installed");
+    }
+
+    private static void hookSplashMethods(ClassLoader cl, String name,
+                                          XC_MethodHook hook, String... methods) {
+        try {
+            Class<?> c = XposedHelpers.findClass(name, cl);
+            for (int i = 0; i < methods.length; i++) {
+                try {
+                    XposedBridge.hookAllMethods(c, methods[i], hook);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Track immersive navigation service lifetime to avoid main-thread work
+     *  while the map is rendering navigation frames. */
+    private static void installNaviStateHooks(ClassLoader cl) {
+        try {
+            Class<?> svc = XposedHelpers.findClass(
+                    "com.autonavi.minimap.immersenavi.AMapImmerseNaviService", cl);
+            XposedBridge.hookAllMethods(svc, "onCreate", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    sNaviServiceActive = true;
+                    note("NAV_OPT active=true");
+                }
+            });
+            XC_MethodHook stop = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (sNaviServiceActive) {
+                        sNaviServiceActive = false;
+                        sNaviActiveUntil = 0L;
+                        note("NAV_OPT active=false");
+                    }
+                }
+            };
+            XposedBridge.hookAllMethods(svc, "onDestroy", stop);
+            XposedBridge.hookAllMethods(svc, "onImmerseNaviDestroy", stop);
+        } catch (Throwable ignored) {
+            // Optional: fetch-based detection still covers navigation.
         }
     }
 
@@ -342,6 +497,7 @@ public final class EntryCleaner {
     /** Returns a new body when changed, or null when unchanged. */
     public static String patch(String body) {
         try {
+            if (isNavigatingFast()) return null;
             if (body == null || body.length() < 8) return null;
             char c0 = body.charAt(0);
             if (c0 != '{' && c0 != '[') return null;
@@ -425,6 +581,20 @@ public final class EntryCleaner {
                 public void run() {
                     try {
                         sTicks++;
+                        // Navigation renders at high frame rate: suspend all
+                        // decor traversal and view scans until navigation ends.
+                        if (isNavigating()) {
+                            if (!sNaviOptLogged) {
+                                sNaviOptLogged = true;
+                                note("NAV_OPT pause decor sync");
+                            }
+                            postDecorSync(4000);
+                            return;
+                        }
+                        if (sNaviOptLogged) {
+                            sNaviOptLogged = false;
+                            note("NAV_OPT resume decor sync");
+                        }
                         // The cached Activity can go stale after an AJX page
                         // navigates away or recreates the home view. Prefer
                         // whichever live Activity currently hosts the home

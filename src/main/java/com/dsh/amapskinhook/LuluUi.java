@@ -32,10 +32,17 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 /**
  * Tabbed settings UI for 高德噜噜.
@@ -64,6 +71,16 @@ public final class LuluUi {
 
     private static final String QQ_GROUP_ID = "1105363348";
     private static final String QQ_PACKAGE = "com.tencent.mobileqq";
+    private static final String GITHUB_API_LATEST =
+            "https://api.github.com/repos/wangsir6520-sudo/gaodellulu/releases/latest";
+    private static final String GITHUB_RELEASES =
+            "https://github.com/wangsir6520-sudo/gaodellulu/releases";
+    private static final String COOLAPK_URL = "https://www.coolapk.com/u/45496385";
+    private static final String DISCLAIMER =
+            "本模块为公益免费开发，如果你是买来的，请立即举报投诉+退款。\n\n"
+            + "高德噜噜不收取任何费用，不发行授权码、卡密或付费版本；"
+            + "任何以本模块名义收费的行为均属欺诈。\n\n"
+            + "官方交流群 QQ " + QQ_GROUP_ID + "，欢迎核实与反馈。";
 
     // emoji, title, desc, key, default("1"/"0")
     private static final String[][] SWITCHES = {
@@ -108,7 +125,9 @@ public final class LuluUi {
     private static final String GUIDE =
         "高德噜噜增强版 · 使用说明\n\n"
         + "【零、页面导航】\n"
-        + "底部三个标签：首页（功能开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 加入交流群 / 关于与免责声明 / 版本信息）。\n"
+        + "底部三个标签：首页（功能开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 酷安 @JARVISChenge 作者主页 / 加入我们 QQ 群 / 公益免费声明 / 检查更新 / 关于与免责声明 / 版本信息）。\n"
+        + "首次打开会显示公益免费声明：本模块为公益免费开发，如果你是买来的，请立即举报投诉+退款。\n"
+        + "「检查更新」联动 GitHub Releases，自动/手动检查新版本并提供官方下载直链。\n"
         + "点击条目进入独立子页面，顶部左侧「‹ 返回」或系统返回键回到上一级。\n\n"
         + "【一、赞助作者】\n"
         + "「我的」页点击「♡ 赞赏作者」进入赞助页，微信或支付宝扫码赞助；赞助完全自愿，不影响任何功能，所得用于后续版本适配与维护。\n\n"
@@ -151,7 +170,8 @@ public final class LuluUi {
         + "2.0.2 聚焦高德地图 17.06.0.2020 主链，新增赞助支持；已移除 16.20 兼容层及其探针。\n"
         + "2.0.3 设置页改版为卡片分页：底部「首页 / 扩展 / 我的」标签导航 + 独立子页面（使用说明 / 运行环境 / 关于与免责声明 / 赞赏作者），支持页内「‹ 返回」与系统返回键；「运行环境」页保留「打开高德地图」按钮与日志排查提示。\n"
         + "2.0.4 补齐 native 商城详情通道与全语音资源放行：语音包 / 车标 / 车道级入口与商品详情均可免费设置；恢复车道级噜噜皮肤注入，清单内置自包含分发。\n"
-        + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；领航员与「我的语音包」冷启动保持；首页入口清理加固并清除扫街榜位天气卡片；「关于与支持」新增加入 QQ 交流群（1105363348）。";
+        + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；领航员与「我的语音包」冷启动保持；首页入口清理加固并清除扫街榜位天气卡片；「关于与支持」新增加入 QQ 交流群（1105363348）。\n"
+        + "2.0.6 新增公益免费声明弹窗、GitHub Releases 版本更新联动与作者酷安主页入口（coolapk.com/u/45496385）；加固开屏广告原生通道拦截；导航期间暂停主线程巡检与高频响应扫描以缓解掉帧。";
 
     private static WeakReference<LuluUi> current;
 
@@ -179,6 +199,8 @@ public final class LuluUi {
             }
             ui.build();
             current = new WeakReference<LuluUi>(ui);
+            try { ui.showDisclaimerIfNeeded(); } catch (Throwable ignore) {}
+            try { ui.autoCheckUpdate(); } catch (Throwable ignore) {}
         } catch (Throwable t) {
             try {
                 Toast.makeText(a, "界面加载失败：" + t, Toast.LENGTH_LONG).show();
@@ -553,6 +575,11 @@ public final class LuluUi {
     }
 
     private View entryRow(String emoji, String title, String desc, int tint, View.OnClickListener click) {
+        return entryRow(emoji, title, desc, null, tint, click);
+    }
+
+    private View entryRow(String emoji, String title, String desc, String right,
+                          int tint, View.OnClickListener click) {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -574,6 +601,12 @@ public final class LuluUi {
         lp.leftMargin = dp(12);
         row.addView(mid, lp);
 
+        if (right != null && right.length() > 0) {
+            TextView rt = tv(right, 13.5f, C_SUB, false);
+            rt.setGravity(Gravity.END);
+            rt.setPadding(dp(4), 0, dp(2), 0);
+            row.addView(rt, new LinearLayout.LayoutParams(WRAP, WRAP));
+        }
         TextView ar = tv("\u203A", 20, C_ARROW, false);
         ar.setPadding(dp(6), 0, dp(4), 0);
         row.addView(ar);
@@ -596,10 +629,31 @@ public final class LuluUi {
             }
         }));
         card.addView(divider(60));
-        card.addView(entryRow("\uD83D\uDC65", "加入交流群", "QQ 群 " + QQ_GROUP_ID + " · 点击直接跳转加入", TINTS[2],
+        card.addView(entryRow("\uD83C\uDF10", "酷安", "作者主页", "@JARVISChenge", TINTS[0],
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openUrl(COOLAPK_URL);
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\uD83D\uDC65", "加入我们\uD83D\uDC27", "QQ 群 · 交流与反馈（" + QQ_GROUP_ID + "）", "进群", TINTS[2],
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         openQqGroup();
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\u26A0\uFE0F", "公益免费声明", "公益免费开发 · 如遇收费请举报投诉+退款", TINTS[3],
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        showDisclaimer();
+                    }
+                }));
+        card.addView(divider(60));
+        card.addView(entryRow("\u2B06\uFE0F", "检查更新", "当前 v" + verName() + " · 联动 GitHub Releases", TINTS[0],
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        checkUpdate(true);
                     }
                 }));
         card.addView(divider(60));
@@ -674,6 +728,211 @@ public final class LuluUi {
                     Toast.LENGTH_LONG).show();
         } catch (Throwable t) {
             Toast.makeText(act, "QQ 群号：" + QQ_GROUP_ID, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Show the free-and-public-welfare disclaimer once per APK version.
+     *  Posted to the decor so the dialog attaches to a fully ready window;
+     *  the seen flag is written only after show() succeeds. */
+    private void showDisclaimerIfNeeded() {
+        final String ver = verName();
+        if (ver.equals(sp.getString("disclaimer_version", ""))) return;
+        Runnable task = new Runnable() {
+            public void run() {
+                try {
+                    showDisclaimer();
+                    SharedPreferences.Editor ed = sp.edit();
+                    ed.putString("disclaimer_version", ver);
+                    save(ed);
+                } catch (Throwable t) {
+                    try { android.util.Log.w("AmapSkinLab", "DISCLAIMER_SHOW_ERR " + t); }
+                    catch (Throwable ignore) {}
+                }
+            }
+        };
+        try {
+            // Let the host's built-in 免责声明 dialog settle first so the two
+            // dialogs never stack on top of each other on a fresh install.
+            act.getWindow().getDecorView().postDelayed(task, 900);
+        } catch (Throwable t) {
+            try { act.runOnUiThread(task); } catch (Throwable ignore) {}
+        }
+    }
+
+    private void showDisclaimer() {
+        new AlertDialog.Builder(act)
+            .setTitle("公益免费声明")
+            .setMessage(DISCLAIMER)
+            .setPositiveButton("我知道了", null)
+            .setNegativeButton("加入交流群", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    openQqGroup();
+                }
+            })
+            .show();
+    }
+
+    /** Silently check GitHub Releases at most once every 12 hours. */
+    private void autoCheckUpdate() {
+        long last = sp.getLong("last_update_check", 0L);
+        long now = System.currentTimeMillis();
+        if (now - last < 12L * 3600L * 1000L) return;
+        SharedPreferences.Editor ed = sp.edit();
+        ed.putLong("last_update_check", now);
+        save(ed);
+        checkUpdate(false);
+    }
+
+    /** Query the latest GitHub Release and prompt when newer than local build. */
+    private void checkUpdate(final boolean manual) {
+        if (manual) {
+            Toast.makeText(act, "正在检查 GitHub 最新版本...", Toast.LENGTH_SHORT).show();
+        }
+        final String cur = verName();
+        try {
+            new Thread(new Runnable() {
+                public void run() {
+                    final String[] rel = parseRelease(httpGet(GITHUB_API_LATEST));
+                    try {
+                        act.runOnUiThread(new Runnable() {
+                            public void run() {
+                                if (rel == null) {
+                                    if (manual && !act.isFinishing()) {
+                                        Toast.makeText(act, "检查失败，请检查网络后重试",
+                                                Toast.LENGTH_LONG).show();
+                                    }
+                                    return;
+                                }
+                                if (!isNewer(rel[0], cur)) {
+                                    if (manual && !act.isFinishing()) {
+                                        Toast.makeText(act, "已是最新版本 v" + cur,
+                                                Toast.LENGTH_SHORT).show();
+                                    }
+                                    return;
+                                }
+                                showUpdateDialog(rel, cur);
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, "lulu-update-check").start();
+        } catch (Throwable t) {
+            if (manual) Toast.makeText(act, "检查失败：" + t, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showUpdateDialog(final String[] rel, String cur) {
+        if (act.isFinishing()) return;
+        String notes = rel[3] == null ? "" : rel[3];
+        if (notes.length() > 360) notes = notes.substring(0, 360) + "...";
+        new AlertDialog.Builder(act)
+            .setTitle("发现新版本 v" + rel[0])
+            .setMessage("当前版本 v" + cur + "，最新版本 v" + rel[0] + "。\n\n"
+                    + (notes.length() > 0 ? "更新说明：\n" + notes + "\n\n" : "")
+                    + "请从官方 GitHub Release 下载安装包，切勿购买所谓的激活码或付费版。")
+            .setPositiveButton("立即下载", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    openUrl(rel[2] != null ? rel[2] : rel[1]);
+                }
+            })
+            .setNeutralButton("发布页", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int which) {
+                    openUrl(rel[1]);
+                }
+            })
+            .setNegativeButton("稍后", null)
+            .show();
+    }
+
+    private void openUrl(String url) {
+        try {
+            act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            Toast.makeText(act, "无法打开浏览器，请访问 " + url, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static String httpGet(String spec) {
+        HttpURLConnection conn = null;
+        BufferedReader br = null;
+        try {
+            conn = (HttpURLConnection) new URL(spec).openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "AmapLulu-UpdateCheck");
+            if (conn.getResponseCode() != 200) return null;
+            br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[2048];
+            int n;
+            while ((n = br.read(buf)) > 0 && sb.length() < 262144) {
+                sb.append(buf, 0, n);
+            }
+            return sb.toString();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try { if (br != null) br.close(); } catch (Throwable ignore) {}
+            try { if (conn != null) conn.disconnect(); } catch (Throwable ignore) {}
+        }
+    }
+
+    /** Returns {tag(without v), htmlUrl, apkDownloadUrl, releaseNotes}. */
+    static String[] parseRelease(String json) {
+        if (json == null || json.length() < 10) return null;
+        try {
+            JSONObject root = new JSONObject(json);
+            String tag = root.optString("tag_name", "");
+            if (tag.length() == 0) return null;
+            if (tag.startsWith("v") || tag.startsWith("V")) tag = tag.substring(1);
+            String html = root.optString("html_url", GITHUB_RELEASES);
+            String notes = root.optString("body", "");
+            String apk = null;
+            JSONArray assets = root.optJSONArray("assets");
+            if (assets != null) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject a = assets.optJSONObject(i);
+                    if (a == null) continue;
+                    String name = a.optString("name", "");
+                    if (name.equals(tag + ".apk")) {
+                        apk = a.optString("browser_download_url", "");
+                        break;
+                    }
+                    if (apk == null && name.endsWith(".apk")) {
+                        apk = a.optString("browser_download_url", "");
+                    }
+                }
+            }
+            return new String[] {tag, html, apk, notes};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Compare dotted numeric versions, e.g. 2.0.6 > 2.0.5. */
+    static boolean isNewer(String remote, String local) {
+        if (remote == null || local == null) return false;
+        String[] a = remote.split("\\.");
+        String[] b = local.split("\\.");
+        int len = Math.max(a.length, b.length);
+        for (int i = 0; i < len; i++) {
+            int x = num(a, i);
+            int y = num(b, i);
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+
+    private static int num(String[] arr, int i) {
+        if (i >= arr.length) return 0;
+        try {
+            String s = arr[i].replaceAll("[^0-9]", "");
+            return s.length() > 0 ? Integer.parseInt(s) : 0;
+        } catch (Throwable t) {
+            return 0;
         }
     }
 
@@ -897,6 +1156,17 @@ public final class LuluUi {
         t.setLineSpacing(dp(4), 1f);
         note.addView(t, new LinearLayout.LayoutParams(MATCH, WRAP));
         body.addView(note, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView ubtn = tv("检查 GitHub 更新", 14.5f, C_BLUE, true);
+        ubtn.setGravity(Gravity.CENTER);
+        ubtn.setBackground(roundBg(0xFFE9F1FF, 16));
+        ubtn.setPadding(0, dp(14), 0, dp(14));
+        ubtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                checkUpdate(true);
+            }
+        });
+        body.addView(ubtn, lpFull(14));
     }
 
     private int verCode() {

@@ -457,6 +457,10 @@ public final class NativeStore {
                 @Override
                 public void run() {
                     try {
+                        if (EntryCleaner.isNavigatingFast()) {
+                            scheduleLocalCacheFix();
+                            return;
+                        }
                         fixLocalCaches();
                     } catch (Throwable ignored) {}
                     if (sCacheFixRounds < 24) {
@@ -879,7 +883,7 @@ public final class NativeStore {
         if (car != null) return car;
         char c = body.charAt(0);
         if (c != '{' && c != '[') return null;
-        harvestVoiceUrls(body);
+        if (!EntryCleaner.isNavigatingFast()) harvestVoiceUrls(body);
         // /ws/user/theme/voice/resource/info uses snake_case ip_info + exp_data.
         // The original AmapSkinHook chain only grants download rights for IDs
         // listed in pending.voiceId (currently 1075); every other voice gets

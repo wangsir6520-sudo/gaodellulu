@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 JAVA="tools/jre/jdk-17.0.21.1+2-jre/bin/java.exe"
 APKSIGNER="tools/build-tools/android-14/lib/apksigner.jar"
-VERSION="${1:-2.0.5}"
+VERSION="${1:-2.0.6}"
 OUT_APK="D:/Users/Desktop/高德噜噜${VERSION}_增强版.apk"
 
 if [ -f "$OUT_APK" ]; then

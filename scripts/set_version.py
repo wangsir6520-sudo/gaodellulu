@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Rewrite binary AndroidManifest.xml: versionName 2.0 -> 2.0.3, versionCode 7 -> 10.
+"""Rewrite binary AndroidManifest.xml: versionName 2.0 -> 2.0.6, versionCode 7 -> 13,
+and ensure android.permission.INTERNET is declared (needed for GitHub update checks).
 
-Operates on the AXML string pool in place (string index unchanged, only the
-UTF-8 bytes grow), keeps every chunk 4-byte aligned, and re-verifies the
-result by parsing it back before writing.
+Operates on the AXML string pool and inserts a uses-permission element when
+absent; keeps every chunk 4-byte aligned and re-verifies by parsing it back.
 """
 import os
 import struct
@@ -14,16 +14,18 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'orig', 'app.apk')
 OUT = os.path.join(ROOT, 'version', 'AndroidManifest.xml')
 OLD_NAME = '2.0'
-NEW_NAME = sys.argv[1] if len(sys.argv) > 1 else '2.0.2'
+NEW_NAME = sys.argv[1] if len(sys.argv) > 1 else '2.0.6'
 OLD_CODE = 7
-NEW_CODE = {'2.0.1': 8, '2.0.2': 9, '2.0.3': 10, '2.0.4': 11, '2.0.5': 12}[NEW_NAME]
+NEW_CODE = {'2.0.1': 8, '2.0.2': 9, '2.0.3': 10, '2.0.4': 11,
+            '2.0.5': 12, '2.0.6': 13}[NEW_NAME]
+INTERNET = 'android.permission.INTERNET'
 
 u16 = lambda d, p: struct.unpack_from('<H', d, p)[0]
 u32 = lambda d, p: struct.unpack_from('<I', d, p)[0]
 
 
 def parse_strings(d):
-    """Return (sp, header_size, chunk_size, count, flags, strings_start, strings, offsets, data)."""
+    """Return string pool metadata and decoded strings."""
     assert u16(d, 0) == 0x0003 and u16(d, 2) == 8, 'not RES_XML_TYPE'
     pos = 8
     while pos + 8 <= len(d):
@@ -69,8 +71,20 @@ def encode(s, flags):
     return struct.pack('<H', len(s)) + b + b'\x00\x00'
 
 
+def chunks(d):
+    """Yield (pos, type, header_size, chunk_size) after the string pool."""
+    p = parse_strings(d)['sp']
+    p += u32(d, p + 4)
+    while p + 8 <= len(d):
+        t, hs, sz = u16(d, p), u16(d, p + 2), u32(d, p + 4)
+        if sz < 8 or p + sz > len(d):
+            break
+        yield (p, t, hs, sz)
+        p += sz
+
+
 def attrs(d, strings):
-    """Yield (chunk_pos, attr_pos, name_string, data_type, data_value)."""
+    """Yield (chunk_pos, attr_pos, tag_string, attr_name, data_type, data_value)."""
     pos = 8
     while pos + 8 <= len(d):
         t, hs, sz = u16(d, pos), u16(d, pos + 2), u32(d, pos + 4)
@@ -95,6 +109,32 @@ def dump_manifest(d, strings):
     return out
 
 
+def has_internet(d, strings):
+    for cp, a, tag, an, dt, val in attrs(d, strings):
+        if tag == 'uses-permission' and an == 'name' and dt == 3:
+            if strings[val] == INTERNET:
+                return True
+    return False
+
+
+def permission_chunks(ns_idx, tag_idx, name_idx, value_idx):
+    """Build START_ELEMENT + END_ELEMENT for <uses-permission android:name=.../>."""
+    start = bytearray(56)
+    struct.pack_into('<HHII', start, 0, 0x0102, 16, 56, 1)
+    struct.pack_into('<I', start, 12, 0xFFFFFFFF)
+    struct.pack_into('<I', start, 16, 0xFFFFFFFF)
+    struct.pack_into('<I', start, 20, tag_idx)
+    struct.pack_into('<HHHHHH', start, 24, 20, 20, 1, 0, 0, 0)
+    struct.pack_into('<III', start, 36, ns_idx, name_idx, value_idx)
+    struct.pack_into('<HBBI', start, 48, 8, 0, 3, value_idx)
+    end = bytearray(24)
+    struct.pack_into('<HHII', end, 0, 0x0103, 16, 24, 1)
+    struct.pack_into('<I', end, 12, 0xFFFFFFFF)
+    struct.pack_into('<I', end, 16, 0xFFFFFFFF)
+    struct.pack_into('<I', end, 20, tag_idx)
+    return bytes(start) + bytes(end)
+
+
 def main():
     orig = zipfile.ZipFile(SRC).read('AndroidManifest.xml')
     d = bytearray(orig)
@@ -104,20 +144,27 @@ def main():
     print('STRING POOL', p['n'], 'strings, versionName index', idx,
           'flags', hex(p['flags']))
 
-    # Rebuild string-pool data with the single string replaced.
+    # Rebuild string-pool data: replace versionName, append permission strings.
     ends = list(p['offsets'][1:]) + [len(p['data'])]
     entries = [bytes(p['data'][p['offsets'][i]:ends[i]])
                for i in range(p['n'])]
     entries[idx] = encode(NEW_NAME, p['flags'])
-    body = b''.join(entries)
-    body += b'\x00' * ((-len(body)) % 4)
-    new_offsets = []
-    cur = 0
-    for e in entries:
-        new_offsets.append(cur)
-        cur += len(e)
 
-    new_sp = bytearray(p['head'])
+    for s in ('uses-permission', INTERNET):
+        if s not in p['strs']:
+            entries.append(encode(s, p['flags']))
+
+    new_offsets = []
+    body = b''
+    for e in entries:
+        new_offsets.append(len(body))
+        body += e
+    body += b'\x00' * ((-len(body)) % 4)
+
+    delta = 4 * (len(entries) - p['n'])
+    new_sp = bytearray(p['head'] + b'\x00' * delta)
+    struct.pack_into('<I', new_sp, 8, len(entries))  # stringCount
+    struct.pack_into('<I', new_sp, 20, p['so'] + delta)  # stringsStart
     for i, o in enumerate(new_offsets):
         struct.pack_into('<I', new_sp, p['hs'] + i * 4, o)
     new_sp += p['mid'] + body
@@ -137,24 +184,43 @@ def main():
             hits += 1
     assert hits == 1, 'versionCode attribute count %d' % hits
 
+    # Insert <uses-permission android:name="android.permission.INTERNET"/>
+    # immediately after the <manifest> START_TAG chunk (idempotent).
+    q = parse_strings(out)
+    if not has_internet(out, q['strs']):
+        ns_idx = q['strs'].index('android')
+        name_idx = q['strs'].index('name')
+        tag_idx = q['strs'].index('uses-permission')
+        val_idx = q['strs'].index(INTERNET)
+        manifest_end = None
+        for pos, t, hs, sz in chunks(out):
+            if t == 0x0102 and u32(out, pos + 20) == q['strs'].index('manifest'):
+                manifest_end = pos + sz
+                break
+        assert manifest_end is not None, 'manifest START_TAG chunk not found'
+        insert = permission_chunks(ns_idx, tag_idx, name_idx, val_idx)
+        out[manifest_end:manifest_end] = insert
+        struct.pack_into('<I', out, 4, len(out))
+
     # Verify by parsing back.
     q = parse_strings(out)
     assert u32(out, 4) == len(out)
+    assert len(out) % 4 == 0
     before = dump_manifest(orig, p['strs'])
     after = dump_manifest(out, q['strs'])
     print('MANIFEST BEFORE', before)
     print('MANIFEST AFTER ', after)
     assert ('versionName', NEW_NAME, 3) in after
     assert ('versionCode', NEW_CODE, 0x10) in after
+    assert has_internet(out, q['strs']), 'INTERNET permission missing'
     assert len(before) == len(after)
     for b, a in zip(before, after):
         if b[0] in ('versionName', 'versionCode'):
             continue
         assert b == a, 'unexpected manifest change: %r -> %r' % (b, a)
-    assert set(q['strs']) == (set(p['strs']) - {OLD_NAME}) | {NEW_NAME}
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     open(OUT, 'wb').write(bytes(out))
-    print('VERSION SET ->', OUT, len(out), 'bytes (was', len(orig), ')')
+    print('VERSION SET ->', OUT, len(out), 'bytes (was', len(orig), ') INTERNET=granted')
 
 
 if __name__ == '__main__':

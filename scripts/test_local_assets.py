@@ -25,7 +25,7 @@ APKSIGNER = os.path.join(ROOT, 'tools', 'build-tools', 'android-14', 'lib', 'apk
 ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
-APK = 'D:/Users/Desktop/高德噜噜2.0.5_增强版.apk'
+APK = 'D:/Users/Desktop/高德噜噜2.0.6_增强版.apk'
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
 
@@ -88,8 +88,11 @@ def main():
     check('A3 classes2.dex DEX 038 header (adler32/sha1/file_size)',
           ok and d2[:8] == b'dex\n038\x00', d2[:8])
     m = z.read('AndroidManifest.xml')
-    check('A4 manifest versionName 2.0.5 / versionCode 12',
-          '2.0.5'.encode('utf-16le') in m and struct.pack('<I', 12) in m)
+    check('A4 manifest versionName 2.0.6 / versionCode 13',
+          '2.0.6'.encode('utf-16le') in m and struct.pack('<I', 13) in m)
+    check('A4b manifest declares INTERNET for GitHub update checks',
+          'android.permission.INTERNET'.encode('utf-16le') in m
+          and 'uses-permission'.encode('utf-16le') in m)
     stored = {'classes.dex', 'classes2.dex', 'resources.arsc', 'res/drawable/icon.png'}
     bad = []
     for i in z.infolist():
@@ -129,8 +132,9 @@ def main():
     expect_added |= {'com/dsh/amapskinhook/NativeStore$%d.smali' % i
                      for i in range(2, 9)}
     expect_added |= {'com/dsh/amapskinhook/EntryCleaner$%d.smali' % i
-                     for i in range(1, 7)}
-    expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 17)}
+                     for i in range(1, 13)}
+    expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 26)}
+    expect_added.add('com/dsh/amapskinhook/LuluUi$17$1.smali')
     check('B1 ADDED exactly LocalAssets + LuluUi UI layer',
           set(added) == expect_added, added)
     check('B2 REMOVED nothing', removed == [], removed)
@@ -253,6 +257,19 @@ def main():
     check('F1b QQ group entry scheme and group number present',
           '1105363348' in ui and 'mqqapi://card/show_pslcard' in ui
           and '加入交流群'.encode('utf-8') in d2)
+    check('F1c free-welfare disclaimer, GitHub update check and Coolapk profile present',
+          '本模块为公益免费开发，如果你是买来的，请立即举报投诉+退款'.encode('utf-8') in d2
+          and 'api.github.com/repos/wangsir6520-sudo/gaodellulu/releases/latest' in ui
+          and 'https://www.coolapk.com/u/45496385'.encode('utf-8') in d2
+          and '公益免费声明'.encode('utf-8') in d2
+          and '@JARVISChenge'.encode('utf-8') in d2
+          and '作者主页'.encode('utf-8') in d2
+          and '检查更新'.encode('utf-8') in d2)
+    check('H13 splash hardening and navigation frame-pacing guard present',
+          'SPLASH_HARDEN installed'.encode('utf-8') in d2
+          and 'tryShowSplashView'.encode('utf-8') in d2
+          and 'NAV_OPT pause decor sync'.encode('utf-8') in d2
+          and 'isNavigatingFast'.encode('utf-8') in d2)
     sa = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'SettingsActivity.smali'),
               'r', encoding='utf-8').read()
     check('F2 SettingsActivity delegates to LuluUi.install / handleBack',
@@ -433,7 +450,8 @@ def main():
     check('E1 ECJ compiles all src/stub/test java', rc == 0, out[-600:])
     cp = tc + ';' + ANDROID_JAR + ';' + JSON_JAR
     for test in ('LocalAssetsTest', 'ShopOwnedTest', 'NativeStoreTest',
-                 'EntryCleanerTest', 'ChainTest', 'ZhouUnlockTest'):
+                 'EntryCleanerTest', 'ChainTest', 'ZhouUnlockTest',
+                 'LuluUiUpdateTest'):
         rc, out = run([JAVA, '-cp', cp, 'com.dsh.amapskinhook.' + test], allow_fail=True)
         tail = out.strip().splitlines()
         check('E2 JVM test %s' % test,
