@@ -19,6 +19,9 @@ OLD_CODE = 7
 NEW_CODE = {'2.0.1': 8, '2.0.2': 9, '2.0.3': 10, '2.0.4': 11,
             '2.0.5': 12, '2.0.6': 13, '2.0.7': 14}[NEW_NAME]
 INTERNET = 'android.permission.INTERNET'
+MODULE_SETTINGS = 'de.robv.android.xposed.category.MODULE_SETTINGS'
+ANDROID_NS = 'http://schemas.android.com/apk/res/android'
+SETTINGS_ACTIVITY = 'com.dsh.amapskinhook.SettingsActivity'
 
 u16 = lambda d, p: struct.unpack_from('<H', d, p)[0]
 u32 = lambda d, p: struct.unpack_from('<I', d, p)[0]
@@ -135,6 +138,55 @@ def permission_chunks(ns_idx, tag_idx, name_idx, value_idx):
     return bytes(start) + bytes(end)
 
 
+def tag_start(tag_idx, n_attr):
+    """RES_XML_START_ELEMENT_TYPE chunk with n_attr attribute slots."""
+    size = 36 + 20 * n_attr
+    b = bytearray(size)
+    struct.pack_into('<HHII', b, 0, 0x0102, 16, size, 1)
+    struct.pack_into('<I', b, 12, 0xFFFFFFFF)
+    struct.pack_into('<I', b, 16, 0xFFFFFFFF)
+    struct.pack_into('<I', b, 20, tag_idx)
+    struct.pack_into('<HHHHHH', b, 24, 20, 20, n_attr, 0, 0, 0)
+    return b
+
+
+def tag_end(tag_idx):
+    """RES_XML_END_ELEMENT_TYPE chunk."""
+    b = bytearray(24)
+    struct.pack_into('<HHII', b, 0, 0x0103, 16, 24, 1)
+    struct.pack_into('<I', b, 12, 0xFFFFFFFF)
+    struct.pack_into('<I', b, 16, 0xFFFFFFFF)
+    struct.pack_into('<I', b, 20, tag_idx)
+    return bytes(b)
+
+
+def named_tag(tag_idx, ns_idx, name_idx, value_idx):
+    """<tag android:name="value"/> as START_TAG + END_TAG chunks."""
+    b = tag_start(tag_idx, 1)
+    struct.pack_into('<III', b, 36, ns_idx, name_idx, value_idx)
+    struct.pack_into('<HBBI', b, 48, 8, 0, 3, value_idx)
+    return bytes(b) + tag_end(tag_idx)
+
+
+def module_settings_chunks(strings):
+    """<intent-filter> MAIN + de.robv.android.xposed.category.MODULE_SETTINGS."""
+    ix = lambda v: strings.index(v)
+    return (bytes(tag_start(ix('intent-filter'), 0))
+            + named_tag(ix('action'), ix(ANDROID_NS), ix('name'),
+                        ix('android.intent.action.MAIN'))
+            + named_tag(ix('category'), ix(ANDROID_NS), ix('name'),
+                        ix(MODULE_SETTINGS))
+            + tag_end(ix('intent-filter')))
+
+
+def has_module_settings(d, strings):
+    for cp, a, tag, an, dt, val in attrs(d, strings):
+        if tag == 'category' and an == 'name' and dt == 3:
+            if val < len(strings) and strings[val] == MODULE_SETTINGS:
+                return True
+    return False
+
+
 def main():
     orig = zipfile.ZipFile(SRC).read('AndroidManifest.xml')
     d = bytearray(orig)
@@ -150,7 +202,7 @@ def main():
                for i in range(p['n'])]
     entries[idx] = encode(NEW_NAME, p['flags'])
 
-    for s in ('uses-permission', INTERNET):
+    for s in ('uses-permission', INTERNET, MODULE_SETTINGS):
         if s not in p['strs']:
             entries.append(encode(s, p['flags']))
 
@@ -188,7 +240,7 @@ def main():
     # immediately after the <manifest> START_TAG chunk (idempotent).
     q = parse_strings(out)
     if not has_internet(out, q['strs']):
-        ns_idx = q['strs'].index('android')
+        ns_idx = q['strs'].index(ANDROID_NS)
         name_idx = q['strs'].index('name')
         tag_idx = q['strs'].index('uses-permission')
         val_idx = q['strs'].index(INTERNET)
@@ -202,6 +254,26 @@ def main():
         out[manifest_end:manifest_end] = insert
         struct.pack_into('<I', out, 4, len(out))
 
+    # Let LSPosed's "应用设置" resolve SettingsActivity directly. Without this
+    # category the manager falls back to the launcher intent, which the hidden
+    # icon (disabled LauncherAlias) removes.
+    q = parse_strings(out)
+    if not has_module_settings(out, q['strs']):
+        settings_chunk_end = None
+        for cp, a, tag, an, dt, val in attrs(out, q['strs']):
+            if (tag == 'activity' and an == 'name' and dt == 3
+                    and val < len(q['strs'])
+                    and q['strs'][val] == SETTINGS_ACTIVITY):
+                settings_chunk_end = cp
+                break
+        assert settings_chunk_end is not None, 'SettingsActivity START_TAG not found'
+        for _pos, _t, _hs, _sz in chunks(out):
+            if _pos == settings_chunk_end:
+                settings_chunk_end = _pos + _sz
+                break
+        out[settings_chunk_end:settings_chunk_end] = module_settings_chunks(q['strs'])
+        struct.pack_into('<I', out, 4, len(out))
+
     # Verify by parsing back.
     q = parse_strings(out)
     assert u32(out, 4) == len(out)
@@ -213,6 +285,7 @@ def main():
     assert ('versionName', NEW_NAME, 3) in after
     assert ('versionCode', NEW_CODE, 0x10) in after
     assert has_internet(out, q['strs']), 'INTERNET permission missing'
+    assert has_module_settings(out, q['strs']), 'MODULE_SETTINGS category missing'
     assert len(before) == len(after)
     for b, a in zip(before, after):
         if b[0] in ('versionName', 'versionCode'):

@@ -246,6 +246,7 @@ public final class EntryCleaner {
                     try {
                         sLastActivity = (Activity) p.thisObject;
                         if (sTicks < 5) note("ENTRY_CLEANER onResume " + sLastActivity.getClass().getName());
+                        try { LuluUi.checkUpdateOnHostResume(sLastActivity); } catch (Throwable ignored) {}
                         postDecorSync(120);
                     } catch (Throwable ignored) {}
                 }
@@ -708,6 +709,17 @@ public final class EntryCleaner {
                             note("ENTRY_CLEANER tick act=" + (sLastActivity == null
                                     ? "null" : sLastActivity.getClass().getName())
                                     + " explore=" + killExplore());
+                            // First decor tick is the reliable cold-start signal:
+                            // XposedBridge.hookAllMethods only looks at methods
+                            // declared by SplashActivity itself, which does not
+                            // override onResume. Only the main process has a
+                            // live Activity, so the check runs exactly once.
+                            Activity boot = sLastActivity != null
+                                    ? sLastActivity : currentActivity();
+                            if (boot != null) {
+                                try { LuluUi.checkUpdateOnHostResume(boot); }
+                                catch (Throwable ignored) {}
+                            }
                         }
                         if (sLastActivity != null) {
                             syncExploreDecor(sLastActivity);

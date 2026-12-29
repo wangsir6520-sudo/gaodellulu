@@ -174,7 +174,7 @@ public final class LuluUi {
         + "2.0.4 补齐 native 商城详情通道与全语音资源放行：语音包 / 车标 / 车道级入口与商品详情均可免费设置；恢复车道级噜噜皮肤注入，清单内置自包含分发。\n"
         + "2.0.5 周同学会场六篇章权益与典藏车标闭环解锁；领航员与「我的语音包」冷启动保持；首页入口清理加固并清除扫街榜位天气卡片；「关于与支持」新增加入 QQ 交流群（1105363348）。\n"
         + "2.0.6 新增公益免费声明弹窗、GitHub Releases 版本更新联动与作者酷安主页入口（coolapk.com/u/45496385）；加固开屏广告原生通道拦截；导航期间暂停主线程巡检与高频响应扫描以缓解掉帧。\n"
-        + "2.0.7 新增导航态引擎帧率解锁（默认 60 帧、可用「导航帧率解锁」开关一键回退）；修复导航开始时语音回退小高老师、导航车标回退默认/胖虎的问题；首页扫街榜/天气卡/探索 tab 清理防复发。";
+        + "2.0.7 新增导航态引擎帧率解锁（默认 60 帧、可用「导航帧率解锁」开关一键回退）；修复导航开始时语音回退小高老师、导航车标回退默认/胖虎的问题；首页扫街榜/天气卡/探索 tab 清理防复发；高德开屏时静默检查 GitHub 新版本（浅色提示弹窗、同版本只提示一次）。";
 
     private static WeakReference<LuluUi> current;
 
@@ -763,7 +763,7 @@ public final class LuluUi {
     }
 
     private void showDisclaimer() {
-        new AlertDialog.Builder(act)
+        lightDialog(act)
             .setTitle("公益免费声明")
             .setMessage(DISCLAIMER)
             .setPositiveButton("我知道了", null)
@@ -773,6 +773,16 @@ public final class LuluUi {
                 }
             })
             .show();
+    }
+
+    /**
+     * The host (高德地图) uses a dark dialog theme; without an explicit light
+     * theme every AlertDialog shown from the host process would be black.
+     * THEME_DEVICE_DEFAULT_LIGHT is inlined by javac and does not depend on
+     * the host activity theme.
+     */
+    private static AlertDialog.Builder lightDialog(Context c) {
+        return new AlertDialog.Builder(c, android.app.AlertDialog.THEME_DEVICE_DEFAULT_LIGHT);
     }
 
     /** Silently check GitHub Releases at most once every 12 hours. */
@@ -829,7 +839,7 @@ public final class LuluUi {
         if (act.isFinishing()) return;
         String notes = rel[3] == null ? "" : rel[3];
         if (notes.length() > 360) notes = notes.substring(0, 360) + "...";
-        new AlertDialog.Builder(act)
+        lightDialog(act)
             .setTitle("发现新版本 v" + rel[0])
             .setMessage("当前版本 v" + cur + "，最新版本 v" + rel[0] + "。\n\n"
                     + (notes.length() > 0 ? "更新说明：\n" + notes + "\n\n" : "")
@@ -846,6 +856,125 @@ public final class LuluUi {
             })
             .setNegativeButton("稍后", null)
             .show();
+    }
+
+    /* ------------------------------------------------------------------
+     * Boot-time update check (host process).
+     *
+     * EntryCleaner hooks SplashActivity.onResume; on a cold start of 高德地图
+     * this queries the GitHub latest release once, and only shows a dialog
+     * when a strictly newer version exists. No network request or UI is
+     * produced when the module is up to date (apart from the single GET).
+     * ------------------------------------------------------------------ */
+    private static volatile long sHostUpdateAt;
+    private static volatile String sHostUpdateShownTag;
+    private static final long HOST_UPDATE_MIN_GAP = 5L * 60L * 1000L;
+
+    /** Called from EntryCleaner's SplashActivity.onResume AFTER hook. */
+    public static void checkUpdateOnHostResume(final Activity host) {
+        if (host == null) return;
+        long now = System.currentTimeMillis();
+        if (now - sHostUpdateAt < HOST_UPDATE_MIN_GAP) return;
+        sHostUpdateAt = now;
+        final String cur = moduleVersion(host);
+        if (cur.length() == 0) return;
+        try { android.util.Log.i("AmapSkinLab", "BOOT_UPDATE onResume cur=" + cur); }
+        catch (Throwable ignore) {}
+        try {
+            new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        final String[] rel = parseRelease(httpGet(GITHUB_API_LATEST));
+                        String tag = rel == null ? "null" : rel[0];
+                        boolean newer = rel != null && isNewer(rel[0], cur);
+                        try { android.util.Log.i("AmapSkinLab", "BOOT_UPDATE latest=" + tag
+                                + " cur=" + cur + " newer=" + newer); }
+                        catch (Throwable ignore) {}
+                        if (!newer) return;
+                        if (rel[0].equals(sHostUpdateShownTag)) return;
+                        if (!claimHostUpdatePrompt(host, rel[0], cur)) {
+                            try { android.util.Log.i("AmapSkinLab", "BOOT_UPDATE suppressed tag=" + rel[0]); }
+                            catch (Throwable ignore) {}
+                            return;
+                        }
+                        sHostUpdateShownTag = rel[0];
+                        try {
+                            host.runOnUiThread(new Runnable() {
+                                public void run() {
+                                    showHostUpdateDialog(host, rel, cur);
+                                }
+                            });
+                        } catch (Throwable ignored) {
+                        }
+                    } catch (Throwable t) {
+                        try { android.util.Log.w("AmapSkinLab", "BOOT_UPDATE check failed " + t); }
+                        catch (Throwable ignore) {}
+                    }
+                }
+            }, "lulu-boot-update").start();
+        } catch (Throwable t) {
+            try { android.util.Log.w("AmapSkinLab", "BOOT_UPDATE start failed " + t); }
+            catch (Throwable ignore) {}
+        }
+    }
+
+    /** Cross-process one-shot guard: 高德 runs several processes sharing this prefs file. */
+    private static boolean claimHostUpdatePrompt(Activity host, String tag, String cur) {
+        try {
+            SharedPreferences p = host.getSharedPreferences("lulu_host_update", 0);
+            String key = "shown_" + tag + "_" + cur;
+            if (p.getBoolean(key, false)) return false;
+            p.edit().putBoolean(key, true).apply();
+            return true;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** The host Activity belongs to com.autonavi.minimap, so read the module's version explicitly. */
+    private static String moduleVersion(Activity host) {
+        try {
+            String v = host.getPackageManager()
+                    .getPackageInfo("com.dsh.amapskinhook", 0).versionName;
+            return v == null ? "" : v;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static void showHostUpdateDialog(final Activity host, final String[] rel, String cur) {
+        if (host.isFinishing()) return;
+        String notes = rel[3] == null ? "" : rel[3];
+        if (notes.length() > 360) notes = notes.substring(0, 360) + "...";
+        final String text = "当前版本 v" + cur + "，最新版本 v" + rel[0] + "。\n\n"
+                + (notes.length() > 0 ? "更新说明：\n" + notes + "\n\n" : "")
+                + "请从官方 GitHub Release 下载安装包，切勿购买所谓的激活码或付费版。";
+        try {
+            lightDialog(host)
+                    .setTitle("发现新版本 v" + rel[0])
+                    .setMessage(text)
+                    .setPositiveButton("立即下载", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface d, int which) {
+                            openHostUrl(host, rel[2] != null ? rel[2] : rel[1]);
+                        }
+                    })
+                    .setNegativeButton("稍后", null)
+                    .show();
+            try { android.util.Log.i("AmapSkinLab", "BOOT_UPDATE dialog shown v" + rel[0]); }
+            catch (Throwable ignore) {}
+        } catch (Throwable t) {
+            try { android.util.Log.w("AmapSkinLab", "BOOT_UPDATE dialog failed " + t); }
+            catch (Throwable ignore) {}
+        }
+    }
+
+    private static void openHostUrl(Activity host, String url) {
+        try {
+            host.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            try { Toast.makeText(host, "无法打开浏览器，请访问 " + url, Toast.LENGTH_LONG).show(); }
+            catch (Throwable ignore) {}
+        }
     }
 
     private void openUrl(String url) {
@@ -1115,7 +1244,7 @@ public final class LuluUi {
     }
 
     private void confirmReset() {
-        new AlertDialog.Builder(act)
+        lightDialog(act)
             .setTitle("恢复推荐开关设置")
             .setMessage("将把皮肤解锁、预置资源种子、启动维持已选皮肤、本地 VIP、开屏拦截、去广告/猜你喜欢等开关恢复为推荐值（皮肤 / VIP / 拦截 全部开启，调试日志与运营气泡关闭）。\n\n恢复后请强停高德地图并重新打开。")
             .setPositiveButton("恢复", new DialogInterface.OnClickListener() {
@@ -1365,7 +1494,7 @@ public final class LuluUi {
         String msg = hidden
             ? "恢复后可从启动器正常进入本页。"
             : "隐藏后桌面不再显示「高德噜噜」。\n\n重新进入本页的方式：\n· LSPosed 管理器 → 模块 → 右上角应用设置\n· 或执行：am start -n com.dsh.amapskinhook/.SettingsActivity\n\n确定隐藏？";
-        new AlertDialog.Builder(act)
+        lightDialog(act)
             .setTitle(hidden ? "恢复图标" : "隐藏桌面图标")
             .setMessage(msg)
             .setPositiveButton(hidden ? "恢复" : "隐藏", new DialogInterface.OnClickListener() {

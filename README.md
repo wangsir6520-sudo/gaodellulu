@@ -11,8 +11,9 @@
 - **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
 - **导航态帧率解锁**（`FrameRateUnlock`）：清单 `frame_rate` 段 + 设置页「导航帧率解锁」开关双门控；仅导航态按方法参数索引钳制引擎 fps（`setRenderFps` / `setMaxFps` / `setRenderFpsWithTimer` 等 15 条 hook，绝不改 engineId），每 2s 通过 `AMapController.getInstance() → getGLMapEngine() → getEngineIDs(0..3)` 复刷；默认 60 帧 / 下限 30 帧，可一键关闭。
 - **导航态语音与车标保持**（`EntryCleaner` / `NativeStore`）：导航开始时自动查询默认语音不再清空 pin 并重定向为已选语音；`using/simple` 的 `resourceType=6` 条目按 `active.logo` 对齐 `carlogoInfo` 与 `detail`，避免导航车标回退默认/胖虎。
+- **开屏检测更新与浅色弹窗**（`LuluUi` / `EntryCleaner`）：高德冷启动首帧 Decor tick（`sTicks==1`）触发 `checkUpdateOnHostResume`，进程内 5 分钟节流、独立线程 GET `releases/latest`（8s 超时），仅发现严格新版本时用显式 `THEME_DEVICE_DEFAULT_LIGHT` 主题弹浅色 AlertDialog（当前/最新版本、更新说明、立即下载 / 稍后）；宿主 `lulu_host_update` 的 `shown_<远端tag>_<本地版本>` 做跨进程同版本只提示一次。已是最新版完全静默。
 - **开屏与导航优化**（`EntryCleaner` / `NativeStore`）：`SplashScreenServiceImpl`、`SplashContainerView`、`SplashViewManager`、`NativesModuleSplashScreen` 多层拦截原生开屏广告；检测沉浸式导航服务与导航请求后暂停主线程 Decor 巡检、AJX `onDraw` 判断与高频响应扫描，缓解导航掉帧。
-- **设置界面**（`LuluUi`）：首页 / 扩展 / 我的标签与版本信息同步；「关于与支持」提供「加入交流群」（`mqqapi://card/show_pslcard` 直跳 QQ 群 `1105363348`，未装 QQ 自动复制群号）、「作者酷安主页」（`https://www.coolapk.com/u/45496385`）、「公益免费声明」弹窗（每个版本首次进入展示，声明本模块公益免费、如遇收费请举报投诉+退款）与「检查更新」（联动 GitHub Releases，自动 12h 节流 / 手动即时检查，发现新版本提示并跳转官方下载）。模块 Manifest 已声明 `android.permission.INTERNET`。
+- **设置界面**（`LuluUi`）：首页 / 扩展 / 我的标签与版本信息同步；「关于与支持」提供「加入交流群」（`mqqapi://card/show_pslcard` 直跳 QQ 群 `1105363348`，未装 QQ 自动复制群号）、「作者酷安主页」（`https://www.coolapk.com/u/45496385`）、「公益免费声明」弹窗（每个版本首次进入展示，声明本模块公益免费、如遇收费请举报投诉+退款）与「检查更新」（联动 GitHub Releases，自动 12h 节流 / 手动即时检查，发现新版本提示并跳转官方下载）；全部弹窗显式使用浅色主题，不跟随高德宿主深色对话框。模块 Manifest 已声明 `android.permission.INTERNET`，并为 `SettingsActivity` 声明 Xposed 标准 `de.robv.android.xposed.category.MODULE_SETTINGS` 入口：隐藏桌面图标（禁用 `LauncherAlias`）后，LSPosed 管理器 → 模块 → 应用设置仍可直接打开本页；也可用 `adb shell am start -n com.dsh.amapskinhook/.SettingsActivity` 进入。
 
 ## 架构红线
 
@@ -51,7 +52,7 @@ bash work/build_ui_local.sh 2.0.7
 python work/test_local_assets.py
 ```
 
-当前基线：**79 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 187,276 B（038 头校验）。
+当前基线：**84 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 190,960 B（038 头校验）。
 
 ## 清单与开关
 
@@ -62,7 +63,7 @@ python work/test_local_assets.py
 
 ## 诊断日志
 
-`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`FRAME_RATE installed hooks=15/15`、`applied engines=..`、`clamp <method>[idx] old->floor`、`NAV_SCENE`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
+`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=15/15`、`applied engines=..`、`clamp <method>[idx] old->floor`、`NAV_SCENE`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
 
 ## 边界说明
 

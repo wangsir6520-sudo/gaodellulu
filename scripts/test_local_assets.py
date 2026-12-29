@@ -147,6 +147,8 @@ def main():
                      for i in range(1, 13)}
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 26)}
     expect_added.add('com/dsh/amapskinhook/LuluUi$17$1.smali')
+    expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(26, 28)}
+    expect_added.add('com/dsh/amapskinhook/LuluUi$20$1.smali')
     # FrameRateUnlock is compiled into both builds; only the trial manifest
     # carries the frame_rate section that enables it.
     expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',
@@ -493,6 +495,41 @@ def main():
           and 'isHomeSubtree' in ec_smali
           and 'isHomeFront' in ec_smali
           and 'MapHomePageContentView' in ec_smali)
+
+    if True:  # boot-time update check is part of the official 2.0.7 baseline
+        ui_smali = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook',
+                                    'LuluUi.smali'), 'r', encoding='utf-8').read()
+        check('H15 boot update check compiled into LuluUi',
+              'checkUpdateOnHostResume' in ui_smali
+              and 'lulu-boot-update' in ui_smali
+              and 'com.dsh.amapskinhook' in ui_smali
+              and 'BOOT_UPDATE dialog shown' in ui_smali)
+        ec_all = ''
+        for _f in sorted(os.listdir(os.path.join(bd, 'com', 'dsh', 'amapskinhook'))):
+            if _f.startswith('EntryCleaner') and _f.endswith('.smali'):
+                ec_all += open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', _f),
+                               'r', encoding='utf-8').read()
+        check('H16 boot update wired from decor tick and onResume hook',
+              ec_all.count('LuluUi;->checkUpdateOnHostResume(Landroid/app/Activity;)V') >= 2)
+        tick_smali = ''
+        _d = os.path.join(bd, 'com', 'dsh', 'amapskinhook')
+        for _f in sorted(os.listdir(_d)):
+            if _f.startswith('EntryCleaner') and _f.endswith('.smali'):
+                _c = open(os.path.join(_d, _f), 'r', encoding='utf-8').read()
+                if 'checkUpdateOnHostResume' in _c and '.implements Ljava/lang/Runnable;' in _c:
+                    tick_smali += _c
+        check('H17 cold-start decor tick is the reliable trigger',
+              'postDecorSync' in tick_smali and 'currentActivity' in tick_smali
+              and 'sTicks' in tick_smali)
+        check('H18 all dialogs use the explicit light theme',
+              ui_java.count('lightDialog(act)') == 4
+              and ui_java.count('lightDialog(host)') == 1
+              and 'THEME_DEVICE_DEFAULT_LIGHT' in ui_java
+              and 'lightDialog(Landroid/content/Context;)' in ui_smali
+              and 'new AlertDialog.Builder(act)' not in ui_java
+              and 'new AlertDialog.Builder(host)' not in ui_java)
+        check('H19 one-shot prompt key is scoped by local version',
+              'shown_' in ui_java and 'claimHostUpdatePrompt(host, rel[0], cur)' in ui_java)
 
     # ---------------- E. JVM tests ----------------
     tc = os.path.join(OUT, 'local_test_classes')

@@ -172,7 +172,7 @@ def commit_files(c, repo_name, branch, files, version):
         {"tree": tree_items},
     )
     commit_payload = {
-        "message": "Release %s: 导航态帧率解锁、语音/车标保持与首页清理防复发" % version,
+        "message": "Release %s: 导航态帧率解锁、语音/车标保持、开屏检测更新、浅色弹窗与 LSPosed 设置入口修复" % version,
         "tree": tree["sha"],
     }
     if parent_sha:
@@ -194,7 +194,10 @@ def ensure_release(c, repo_name, tag, name, body):
         rel = c.get("/repos/%s/%s/releases/tags/%s" % (
             c.owner, repo_name, urllib.parse.quote(tag, safe="")))
         print("[release] exists: " + rel["html_url"])
-        return rel
+        updated = c.patch("/repos/%s/%s/releases/%d" % (
+            c.owner, repo_name, rel["id"]), {"name": name, "body": body})
+        print("[release] body/name refreshed")
+        return updated
     except GitHubError as e:
         if "HTTP 404" not in str(e):
             raise
@@ -287,7 +290,7 @@ def main():
 
     version = args.tag.lstrip("v")
     description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：导航态帧率解锁、语音/车标保持、"
-                   "周同学权益解锁、首页入口清理与 GitHub 更新联动") % version
+                   "周同学权益解锁、首页入口清理、开屏检测更新与 GitHub 更新联动") % version
     repo = ensure_repo(c, args.repo, description)
     branch = args.branch or repo.get("default_branch", "main")
     commit_files(c, args.repo, branch, files, version)
@@ -300,11 +303,13 @@ def main():
         "- 修复导航车标回退默认/胖虎：`using/simple` 的 `resourceType=6` 条目按模块状态 "
         "`active.logo` 对齐 `carlogoInfo` / `detail`（`USING_SIMPLE_CARLOGO`）。\n"
         "- 首页扫街榜、扫街榜位天气卡、问问 AI 与「探索」tab 清理防复发；首页子树门控，不影响其他 AJX 页面。\n"
+        "- 新增高德开屏静默检测更新：冷启动首帧触发、5 分钟节流、独立线程查询 GitHub Releases；仅有新版本时弹浅色提示框（立即下载 / 稍后），同版本只提示一次，已是最新完全静默。\n"
+        "- 修复隐藏桌面图标后 LSPosed 管理器打不开设置页：`SettingsActivity` 声明标准 `de.robv.android.xposed.category.MODULE_SETTINGS` 入口，与 `LauncherAlias` 解耦；同时修正 `INTERNET` 权限声明的命名空间，设置页检查更新联网恢复正常。\n"
         "- 延续 2.0.6：公益免费声明、GitHub Releases 更新联动、酷安主页、开屏加固；"
         "周同学语音/皮肤/车标本地权益与领航员冷启动持久化。\n"
         "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`。\n"
-        "- 回归基线：79 PASS / 0 FAIL。\n\n"
-        "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%%s)。\n"
+        "- 回归基线：84 PASS / 0 FAIL。\n\n"
+        "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (version, version, repo["html_url"] + "/blob/" + branch + "/README.md")
     rel = ensure_release(
         c, args.repo, args.tag, "高德噜噜 %s 增强版" % version, release_body)
