@@ -6,7 +6,7 @@ import zipfile
 
 ROOT = r"C:/Users/汪功臣/WorkBuddy/2026-12-25-08-26-19/work"
 B = os.path.join(ROOT, "github_bundle")
-ZIP_PATH = r"D:/Users/Desktop/高德噜噜_源码_2.0.8.zip"
+ZIP_PATH = r"D:/Users/Desktop/高德噜噜_源码_2.0.9.zip"
 
 
 def cp(src, dst):

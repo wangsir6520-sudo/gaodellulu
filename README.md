@@ -1,6 +1,6 @@
-# 高德噜噜 LSPosed 模块（2.0.8 / versionCode 15）
+# 高德噜噜 LSPosed 模块（2.0.9 / versionCode 16）
 
-面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.8 相对 2.0.7 升级版本号（让 2.0.7 用户可在应用内收到更新），功能包含冷启动语音不重设与导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）。
+面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.9 相对 2.0.8 升级版本号（让 2.0.7 与旧 2.0.8 用户可在应用内收到更新），功能与 2.0.8 修复版一致：冷启动语音不重设、导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）、顺风车车主页正常加载。
 
 ## 功能
 
@@ -49,11 +49,11 @@ samples/                              17.06 实机抓包裁剪样本（用于单
 
 ```bash
 export SIGN_KEY_PASS='<你的 keystore 口令>'
-bash work/build_ui_local.sh 2.0.8
+bash work/build_ui_local.sh 2.0.9
 python work/test_local_assets.py
 ```
 
-当前基线：**86 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 202,844 B（038 头校验）。
+当前基线：**86 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 203,128 B（038 头校验）。
 
 ## 清单与开关
 

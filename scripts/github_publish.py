@@ -38,10 +38,10 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 WORK = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BUNDLE = os.path.join(WORK, "github_bundle")
-DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.8.zip"
-DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.8_增强版.apk"
+DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.9.zip"
+DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.9_增强版.apk"
 DEFAULT_REPO = "gaodellulu"
-DEFAULT_TAG = "v2.0.8"
+DEFAULT_TAG = "v2.0.9"
 
 
 class GitHubError(RuntimeError):
@@ -172,7 +172,7 @@ def commit_files(c, repo_name, branch, files, version):
         {"tree": tree_items},
     )
     commit_payload = {
-        "message": "Release %s: 冷启动语音不重设、导航 60fps 帧率解锁、顺风车车主页修复与版本号升级" % version,
+        "message": "Release %s: 版本号升级、冷启动语音不重设、导航 60fps 帧率解锁与顺风车车主页修复" % version,
         "tree": tree["sha"],
     }
     if parent_sha:
@@ -296,7 +296,7 @@ def main():
     commit_files(c, args.repo, branch, files, version)
     release_body = (
         "## 高德噜噜 %s 增强版\n\n"
-        "- 版本号升级至 2.0.8（versionCode 15），2.0.7 用户可在高德开屏检测或设置页「检查更新」收到新版本提示。\n"
+        "- 版本号升级至 2.0.9（versionCode 16），2.0.7 与旧 2.0.8 用户可在高德开屏检测或设置页「检查更新」收到新版本提示；内容与 2.0.8 修复版一致（若已装旧 2.0.8 请装 2.0.9 获取顺风车修复）。\n"
         "- 冷启动不再每次重设语音：`VoiceIpEngine.init` 的 `current_voice_ipId` 已是 pin 时直接放行"
         "（`VOICE_INIT_PIN_NATURAL`）；宿主缓存仍为 123 但 pin 已生效时改写 init JSON 为 pin id + 版本"
         "（`VOICE_INIT_PIN`），并定时把 `NaviTtsUsingVoiceJsonData` 缓存对齐 pin（`VOICE_CACHE_PIN`）；"

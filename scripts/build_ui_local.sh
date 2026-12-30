@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 JAVA="tools/jre/jdk-17.0.21.1+2-jre/bin/java.exe"
 APKSIGNER="tools/build-tools/android-14/lib/apksigner.jar"
-VERSION="${1:-2.0.8}"
+VERSION="${1:-2.0.9}"
 # Optional second argument: build into an isolated trial APK without touching
 # the desktop delivery (used for A-stage frame-rate trials).
 OUT_APK="${2:-D:/Users/Desktop/高德噜噜${VERSION}_增强版.apk}"

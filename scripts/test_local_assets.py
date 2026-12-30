@@ -26,8 +26,9 @@ ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
 TRIAL = os.environ.get('LULU_TEST_APK')
-EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.8')
-EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15}[EXPECT_VERSION]
+EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.9')
+EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15,
+               '2.0.9': 16}[EXPECT_VERSION]
 APK = TRIAL or 'D:/Users/Desktop/高德噜噜%s_增强版.apk' % EXPECT_VERSION
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
