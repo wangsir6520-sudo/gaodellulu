@@ -6,10 +6,10 @@
 
 - **本地资产注入**（`LocalAssets`）：无 hook；注入 `pending` / `voiceInfoById` / `laneInfoById` / `digitalInfoById`，`clear_pin_once` token 门控清 pin。单点安装全部增强类。
 - **商店权益**（`ShopOwned`）：挂 `AmapSkinHook.rewriteResponses` 的 AFTER 链，清单 `shop_owned` 驱动，仅改 AJX 输出；`dump` 默认关闭。
-- **原生响应与语音持久化**（`NativeStore`）：挂宿主 `AosResponse.getResponseBodyString` / `getResponseBodyData` AFTER；`shop_native` 驱动；`VoicePin` 持久化已选语音，防止启动回退默认语音；改写 `using/simple`、`ditigal/using/get`、`personalizedNav.ownedList` 及 `SharedPreferences` 中的 `mineSceneCard` / `KEY_DIGITAL_AVATAR_DATA`，使冷启动后「我的 → 我的语音包（领航员）」稳定显示周同学领航员；对周同学会场 `digital/set`（code 95）与 `vassets/use`（code "100000"）拒绝响应做**窗口门控**本地放行。
+- **原生响应与语音持久化**（`NativeStore`）：挂宿主 `AosResponse.getResponseBodyString` / `getResponseBodyData` AFTER；`shop_native` 驱动；`VoicePin` 持久化已选语音，防止启动回退默认语音；改写 `using/simple`、`ditigal/using/get`、`personalizedNav.ownedList` 及 `SharedPreferences` 中的 `mineSceneCard` / `KEY_DIGITAL_AVATAR_DATA`，使冷启动后「我的 → 我的语音包（领航员）」稳定显示周同学领航员；对周同学会场 `digital/set`（code 95）与 `vassets/use`（code "100000"）拒绝响应做**窗口门控**本地放行。**冷启动不重复设语音**：`VoiceIpEngine.init` BEFORE 读 `current_voice_ipId`，已是 pin 直接放行（`VOICE_INIT_PIN_NATURAL`）；若宿主缓存仍是 123 但 pin 已 `applied`，把 init JSON 改写成 pin id + 版本（`VOICE_INIT_PIN`）；启动后 1.5/4.5/9s 通过 `getVoice(TYPE_ID, pinId)` → `VoiceSquareSpUtil.m(voice)` 对齐宿主 `NaviTtsUsingVoiceJsonData` 缓存（`VOICE_CACHE_PIN`）；`applyPinnedVoice` 在 init 已是 pin（自然或改写）时跳过 `downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`），不再每次打开都「设置一遍语音」。
 - **首页入口清理**（`EntryCleaner`）：隐藏扫街榜卡片、启动模板占位块与「探索」tab；所有视图层清理均限定在首页子树（`MapHomePageContentView` / `NewQuickServiceView` / `QSScrollContainerV2`），不影响「我的」、皮肤详情、商品评价、商城等其他 AJX 页面；只收缩 `AjxList2` 自身高度与裁剪白色底板，保持原生抽屉滑动。
 - **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
-- **导航态帧率解锁**（`FrameRateUnlock`）：清单 `frame_rate` 段 + 设置页「导航帧率解锁」开关双门控；仅导航态按方法参数索引钳制引擎 fps（`setRenderFps` / `setMaxFps` / `setRenderFpsWithTimer` 等 15 条 hook，绝不改 engineId），每 2s 通过 `AMapController.getInstance() → getGLMapEngine() → getEngineIDs(0..3)` 复刷；默认 60 帧 / 下限 30 帧，可一键关闭。
+- **导航态帧率解锁**（`FrameRateUnlock`）：清单 `frame_rate` 段 + 设置页「导航帧率解锁」开关双门控；仅导航态按方法参数索引钳制引擎 fps，共 29 条 hook：`GLMapEngine` 6 个公开 setter + 6 个 `private static native nativeSet*Fps`、`AMapController` 5 条、`VMapSceneWrapper` 5 条（含 native）、`MapViewImpl` / `NewMapViewImpl#setNormalRenderFps`、AJX `ModuleMap` / `ModuleAmapCanvas`、`Surface#setFrameRate`；`setFpsControllerEnable` / timer 强制关闭、`setInUserAction` 强制 true；每 2s 通过 `AMapController.getInstance() → getGLMapEngine() → getEngineIDs(0..3)` 复刷并把 `min_fps` 抬到 60。导航态后台线程 `AmapFpsPulse`：300ms `resetRenderTimeInTouch`（每 4 次补 `resetRenderTime`）+ 16ms `requestMapRender` / `requestRender` 持续施压保帧；退出导航、关闭开关或非导航态自动停止，不触碰其他页面。实测导航静止 12 fps → 60 fps、滑动期间稳定 60 fps（`dumpsys SurfaceFlinger --latency`）。
 - **导航态语音与车标保持**（`EntryCleaner` / `NativeStore`）：导航开始时自动查询默认语音不再清空 pin 并重定向为已选语音；`using/simple` 的 `resourceType=6` 条目按 `active.logo` 对齐 `carlogoInfo` 与 `detail`，避免导航车标回退默认/胖虎。
 - **开屏检测更新与浅色弹窗**（`LuluUi` / `EntryCleaner`）：高德冷启动首帧 Decor tick（`sTicks==1`）触发 `checkUpdateOnHostResume`，进程内 5 分钟节流、独立线程 GET `releases/latest`（8s 超时），仅发现严格新版本时用显式 `THEME_DEVICE_DEFAULT_LIGHT` 主题弹浅色 AlertDialog（当前/最新版本、更新说明、立即下载 / 稍后）；宿主 `lulu_host_update` 的 `shown_<远端tag>_<本地版本>` 做跨进程同版本只提示一次。已是最新版完全静默。
 - **开屏与导航优化**（`EntryCleaner` / `NativeStore`）：`SplashScreenServiceImpl`、`SplashContainerView`、`SplashViewManager`、`NativesModuleSplashScreen` 多层拦截原生开屏广告；检测沉浸式导航服务与导航请求后暂停主线程 Decor 巡检、AJX `onDraw` 判断与高频响应扫描，缓解导航掉帧。
@@ -52,18 +52,18 @@ bash work/build_ui_local.sh 2.0.7
 python work/test_local_assets.py
 ```
 
-当前基线：**84 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 190,960 B（038 头校验）。
+当前基线：**85 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 202,368 B（038 头校验）。
 
 ## 清单与开关
 
 - 资源清单：`/sdcard/Android/data/com.autonavi.minimap/files/local_assets.json`（优先），否则从模块 APK 释放内置清单。
 - 首页开关：`/sdcard/Android/data/com.autonavi.minimap/files/entry_switches.json`（`kill_saojie`、`kill_explore`），依次回退 `/sdcard/Download/.amap_skin_entry_switches.json`、`/sdcard/.amap_skin_entry_switches.json`、XSharedPreferences、模块 SP。
 - 语音 pin：`/data/user/0/com.autonavi.minimap/files/.amap_skin_voice_pin.json`。
-- 帧率：`assets/local_assets.json` 的 `frame_rate`（`enabled` / `target_fps` / `min_fps` / `nav_only`），叠加 UI 开关 `frame_rate_unlock`（默认开，可一键回退）；`LULU_NO_FRAME_RATE=1` 构建不带该段的回退包。
+- 帧率：`assets/local_assets.json` 的 `frame_rate`（`enabled` / `target_fps` / `min_fps` / `nav_only` / `touch_keep` / `force_render`），叠加 UI 开关 `frame_rate_unlock`（默认开，可一键回退）；`LULU_NO_FRAME_RATE=1` 构建不带该段的回退包。
 
 ## 诊断日志
 
-`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=15/15`、`applied engines=..`、`clamp <method>[idx] old->floor`、`NAV_SCENE`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
+`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60`、`pulse started touch=true force=true target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
 
 ## 边界说明
 

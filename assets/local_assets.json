@@ -3,9 +3,11 @@
   "frame_rate": {
     "enabled": true,
     "target_fps": 60,
-    "min_fps": 30,
+    "min_fps": 60,
     "nav_only": true,
-    "note": "A-stage: navigation-only engine fps clamp; UI switch frame_rate_unlock"
+    "touch_keep": true,
+    "force_render": true,
+    "note": "B-stage: navigation-only fps clamp + touch pulse + 16ms force render; UI switch frame_rate_unlock"
   },
   "clear_pin_once": "fix-20261226-2",
   "shop_owned": {

@@ -139,6 +139,14 @@ public final class NativeStore {
     private static volatile JSONObject sPinnedVoice;
     private static volatile long sPinLoadedAt;
     private static volatile boolean sPinApplied;
+    /** VoiceIpEngine.init hook observations (cold-start voice restore). */
+    private static volatile boolean sInitSeen;
+    private static volatile boolean sInitNaturalPin;
+    private static volatile boolean sInitRewritten;
+    private static volatile String sInitCurrentId = "";
+    /** Host using-voice SP cache (NaviTtsUsingVoiceJsonData) sync state. */
+    private static volatile boolean sPinCacheSynced;
+    private static volatile String sPinCacheId = "";
     /** Active carlogo (active.logo from STATE_FILE), refreshed at most every 2s. */
     private static volatile JSONObject sActiveLogo;
     private static volatile long sActiveLogoAt;
@@ -364,6 +372,7 @@ public final class NativeStore {
         sInstalled = true;
         note("NATIVE_STORE installed hooks=" + hooks + " loader=" + cl);
         schedulePinnedVoiceApply();
+        scheduleVoiceCacheSync();
         scheduleLocalCacheFix();
     }
 
@@ -726,11 +735,116 @@ public final class NativeStore {
                 }
             });
             n++;
-            note("VOICE_PIN hooks installed");
+            try {
+                XposedBridge.hookAllMethods(ve, "init", new VoiceInitHook());
+                n++;
+            } catch (Throwable t) {
+                note("VOICE_INIT_HOOK_MISS " + t);
+            }
+            try {
+                Class<?> util = XposedHelpers.findClass(
+                        "com.amap.bundle.audio.util.VoiceSqureUtil", cl);
+                XposedBridge.hookAllMethods(util, "b", new VoiceListHook());
+                n++;
+            } catch (Throwable t) {
+                note("VOICE_LIST_HOOK_MISS " + t);
+            }
+            note("VOICE_PIN hooks installed n=" + n);
         } catch (Throwable t) {
             note("VOICE_PIN_HOOK_MISS " + t);
         }
         return n;
+    }
+
+    /**
+     * VoiceIpEngine.init(String, callback) restores the last voice chosen in the
+     * app on every cold start. The host derives current_voice_ipId from its
+     * cached using voice (NaviTtsUsingVoiceJsonData). Once the pin cache is
+     * synced this is naturally the pinned id and nothing is set again; when the
+     * cache is stale but the pin was already applied on this device, rewrite the
+     * init JSON so the engine starts directly on the pinned voice instead of
+     * taking the default 123 and re-running the whole set-voice flow.
+     */
+    static final class VoiceInitHook extends XC_MethodHook {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) {
+            try {
+                if (p.args == null || p.args.length < 1
+                        || !(p.args[0] instanceof String)) return;
+                String js = (String) p.args[0];
+                if (js.indexOf("current_voice_ipId") < 0) return;
+                JSONObject pin = loadPin();
+                if (pin == null) return;
+                String pinId = pin.optString("id", "");
+                if (pinId.length() == 0 || "123".equals(pinId)) return;
+                JSONObject o = new JSONObject(js);
+                String cur = String.valueOf(o.opt("current_voice_ipId"));
+                sInitSeen = true;
+                sInitCurrentId = cur;
+                if (pinId.equals(cur)) {
+                    sInitNaturalPin = true;
+                    note("VOICE_INIT_PIN_NATURAL id=" + pinId);
+                    return;
+                }
+                if (!pin.optBoolean("applied", false)) return;
+                String ver = pinVersion(pin);
+                if (ver.length() == 0) return;
+                try {
+                    o.put("current_voice_ipId", Integer.parseInt(pinId));
+                } catch (Throwable t) {
+                    o.put("current_voice_ipId", pinId);
+                }
+                o.put("current_voice_strVersion", ver);
+                p.args[0] = o.toString();
+                sInitRewritten = true;
+                note("VOICE_INIT_PIN cur=" + cur + " -> " + pinId + " ver=" + ver);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * VoiceSqureUtil.b(JSONObject) parses every item of the host voice list.
+     * Whenever the pinned voice shows up there with a usable local file, write
+     * it into the host's using-voice cache (VoiceSquareSpUtil.m) so the next
+     * cold start restores the pinned voice natively without any set call.
+     */
+    static final class VoiceListHook extends XC_MethodHook {
+        @Override
+        protected void afterHookedMethod(MethodHookParam p) {
+            try {
+                if (!isMainProcess()) return;
+                Object r = p.getResult();
+                if (r == null) return;
+                JSONObject pin = loadPin();
+                if (pin == null) return;
+                String pinId = pin.optString("id", "");
+                if (pinId.length() == 0 || "123".equals(pinId)) return;
+                if (sPinCacheSynced && pinId.equals(sPinCacheId)) return;
+                int id = XposedHelpers.getIntField(r, "a");
+                if (!String.valueOf(id).equals(pinId)) return;
+                Object ok = XposedHelpers.callMethod(r, "c");
+                if (!(ok instanceof Boolean) || !((Boolean) ok).booleanValue()) {
+                    note("VOICE_CACHE_NOT_READY id=" + pinId);
+                    return;
+                }
+                ClassLoader cl = sHostLoader != null ? sHostLoader
+                        : NativeStore.class.getClassLoader();
+                Class<?> spu = XposedHelpers.findClass(
+                        "com.amap.bundle.audio.voicesqure.utils.VoiceSquareSpUtil", cl);
+                XposedHelpers.callStaticMethod(spu, "m", r);
+                sPinCacheSynced = true;
+                sPinCacheId = pinId;
+                note("VOICE_CACHE_PIN_LIST id=" + pinId);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Delayed runner that aligns the host's cached using voice with the pin. */
+    static final class CacheSyncRunnable implements Runnable {
+        @Override
+        public void run() {
+            syncHostUsingVoiceCache();
+        }
     }
 
     /** Persist the chosen voice on successful engine set (never the default 123). */
@@ -759,6 +873,7 @@ public final class NativeStore {
             fresh.put("id", id);
             fresh.put("name", name);
             fresh.put("engine", json);
+            fresh.put("applied", true);
             fresh.put("ts", System.currentTimeMillis());
             writePin(fresh);
             sPinnedVoice = fresh;
@@ -866,7 +981,26 @@ public final class NativeStore {
         } catch (Throwable ignored) {}
     }
 
-    /** Re-apply the persisted voice through the host's own VoiceIpEngine. */
+    /** Try to align the host's cached using voice with the pin after startup. */
+    private static void scheduleVoiceCacheSync() {
+        try {
+            Handler h = new Handler(Looper.getMainLooper());
+            CacheSyncRunnable r = new CacheSyncRunnable();
+            h.postDelayed(r, 1500);
+            h.postDelayed(r, 4500);
+            h.postDelayed(new CacheSyncRunnable(), 9000);
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Re-apply the persisted voice through the host's own VoiceIpEngine.
+     *
+     * When the host itself restored the pinned voice at VoiceIpEngine.init
+     * (current_voice_ipId already == pin after the using-voice cache was
+     * synced), do NOT call downloadAndSetVoiceIP again: that call is what made
+     * every cold start run a visible "set voice" pass. The cache sync keeps
+     * subsequent launches in this natural state.
+     */
     private static void applyPinnedVoice() {
         if (sPinApplied) return;
         if (!isMainProcess()) return;
@@ -876,6 +1010,12 @@ public final class NativeStore {
         String json = pin.optString("engine", "");
         if (id.length() == 0 || json.length() == 0 || "123".equals(id)) return;
         sPinApplied = true;
+        if (sInitNaturalPin || sInitRewritten) {
+            note("VOICE_PIN_APPLY_SKIP init="
+                    + (sInitNaturalPin ? "current" : "rewritten") + "-" + id);
+            syncHostUsingVoiceCache();
+            return;
+        }
         try {
             ClassLoader cl = sHostLoader != null ? sHostLoader
                     : NativeStore.class.getClassLoader();
@@ -883,8 +1023,132 @@ public final class NativeStore {
             Object r = ve.getMethod("downloadAndSetVoiceIP", String.class)
                     .invoke(null, json);
             note("VOICE_PIN_APPLIED id=" + id + " r=" + r);
+            markPinApplied(pin);
+            syncHostUsingVoiceCache();
         } catch (Throwable t) {
             note("VOICE_PIN_APPLY_ERROR " + t);
+        }
+    }
+
+    /** Persist "this engine set succeeded on this device" for init rewrite. */
+    private static synchronized void markPinApplied(JSONObject pin) {
+        try {
+            if (pin == null || pin.optBoolean("applied", false)) return;
+            pin.put("applied", true);
+            writePin(pin);
+            sPinnedVoice = pin;
+            sPinLoadedAt = System.currentTimeMillis();
+        } catch (Throwable ignored) {}
+    }
+
+    /** Version string the engine expects as current_voice_strVersion. */
+    private static String pinVersion(JSONObject pin) {
+        try {
+            JSONObject e = new JSONObject(pin.optString("engine", ""));
+            String[] keys = {"strVersion", "version", "strPublishVersion",
+                    "publishVersion", "strDownloadVersion", "download_version"};
+            for (int i = 0; i < keys.length; i++) {
+                String v = e.optString(keys[i], "");
+                if (v.length() > 0) return v;
+            }
+            JSONObject d = e.optJSONObject("download");
+            if (d != null) {
+                String v = d.optString("version", "");
+                if (v.length() == 0) v = d.optString("download_version", "");
+                if (v.length() > 0) return v;
+            }
+        } catch (Throwable ignored) {}
+        String id = pin.optString("id", "");
+        String cv = cachedVoiceVersion(id);
+        return cv == null ? "" : cv;
+    }
+
+    /** Version of the host's cached using voice when it already matches id. */
+    private static String cachedVoiceVersion(String pinId) {
+        try {
+            ClassLoader cl = sHostLoader != null ? sHostLoader
+                    : NativeStore.class.getClassLoader();
+            Class<?> spu = XposedHelpers.findClass(
+                    "com.amap.bundle.audio.voicesqure.utils.VoiceSquareSpUtil", cl);
+            Object v = XposedHelpers.callStaticMethod(spu, "g");
+            if (v == null) return "";
+            int id = XposedHelpers.getIntField(v, "a");
+            if (!String.valueOf(id).equals(pinId)) return "";
+            Object ver = XposedHelpers.getObjectField(v, "n");
+            return ver == null ? "" : String.valueOf(ver);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** True when the host's cached using voice already is the pinned voice. */
+    private static boolean hostCacheIsPin(String pinId) {
+        String v = cachedVoiceVersion(pinId);
+        return v != null && v.length() > 0;
+    }
+
+    /**
+     * Make the host's using-voice cache (NaviTtsUsingVoiceJsonData<lang>) hold
+     * the pinned voice. The server always reports 123, so without this the host
+     * wakes up believing 小高老师 is current and re-runs "vassets/use 123" ->
+     * a voice-set pass on every launch. Only writes when the host's own Voice
+     * object for the pin exists and passes its local-file check.
+     */
+    private static void syncHostUsingVoiceCache() {
+        try {
+            if (!isMainProcess()) return;
+            JSONObject pin = loadPin();
+            if (pin == null) return;
+            String pinId = pin.optString("id", "");
+            if (pinId.length() == 0 || "123".equals(pinId)) return;
+            if (sPinCacheSynced && pinId.equals(sPinCacheId)) return;
+            if (hostCacheIsPin(pinId)) {
+                sPinCacheSynced = true;
+                sPinCacheId = pinId;
+                return;
+            }
+            ClassLoader cl = sHostLoader != null ? sHostLoader
+                    : NativeStore.class.getClassLoader();
+            Class<?> bsmCls = XposedHelpers.findClass(
+                    "com.autonavi.wing.BundleServiceManager", cl);
+            Class<?> apiCls = XposedHelpers.findClass(
+                    "com.amap.bundle.audio.api.IVoiceSqureService", cl);
+            Class<?> stCls = XposedHelpers.findClass(
+                    "com.amap.bundle.audio.api.model.VoiceSearchType", cl);
+            Object bsm = XposedHelpers.callStaticMethod(bsmCls, "getInstance");
+            if (bsm == null) return;
+            Object svc = XposedHelpers.callMethod(bsm, "getBundleService", apiCls);
+            if (svc == null) return;
+            Object typeId = null;
+            Object[] cs = stCls.getEnumConstants();
+            if (cs != null) {
+                for (int i = 0; i < cs.length; i++) {
+                    Object c = cs[i];
+                    if (c instanceof Enum && "TYPE_ID".equals(((Enum<?>) c).name())) {
+                        typeId = c;
+                        break;
+                    }
+                }
+            }
+            if (typeId == null) return;
+            Object voice = XposedHelpers.callMethod(svc, "getVoice", typeId, pinId);
+            if (voice == null) {
+                note("VOICE_CACHE_MISS id=" + pinId);
+                return;
+            }
+            Object ok = XposedHelpers.callMethod(voice, "c");
+            if (!(ok instanceof Boolean) || !((Boolean) ok).booleanValue()) {
+                note("VOICE_CACHE_NOT_READY id=" + pinId);
+                return;
+            }
+            Class<?> spu = XposedHelpers.findClass(
+                    "com.amap.bundle.audio.voicesqure.utils.VoiceSquareSpUtil", cl);
+            XposedHelpers.callStaticMethod(spu, "m", voice);
+            sPinCacheSynced = true;
+            sPinCacheId = pinId;
+            note("VOICE_CACHE_PIN id=" + pinId);
+        } catch (Throwable t) {
+            note("VOICE_CACHE_ERR " + t);
         }
     }
 

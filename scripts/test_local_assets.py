@@ -143,6 +143,9 @@ def main():
                     'com/dsh/amapskinhook/ZhouUnlock.smali'}
     expect_added |= {'com/dsh/amapskinhook/NativeStore$%d.smali' % i
                      for i in range(2, 9)}
+    expect_added |= {'com/dsh/amapskinhook/NativeStore$VoiceInitHook.smali',
+                     'com/dsh/amapskinhook/NativeStore$VoiceListHook.smali',
+                     'com/dsh/amapskinhook/NativeStore$CacheSyncRunnable.smali'}
     expect_added |= {'com/dsh/amapskinhook/EntryCleaner$%d.smali' % i
                      for i in range(1, 13)}
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 26)}
@@ -153,7 +156,10 @@ def main():
     # carries the frame_rate section that enables it.
     expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',
                      'com/dsh/amapskinhook/FrameRateUnlock$FpsHook.smali',
-                     'com/dsh/amapskinhook/FrameRateUnlock$FpsTick.smali'}
+                     'com/dsh/amapskinhook/FrameRateUnlock$FpsTick.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$SurfaceFpsHook.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$FpsPulse.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$FpsForce.smali'}
     check('B1 ADDED exactly LocalAssets + LuluUi UI layer',
           set(added) == expect_added, added)
     check('B2 REMOVED nothing', removed == [], removed)
@@ -289,14 +295,16 @@ def main():
           and 'tryShowSplashView'.encode('utf-8') in d2
           and 'NAV_OPT pause decor sync'.encode('utf-8') in d2
           and 'isNavigatingFast'.encode('utf-8') in d2)
-    # ---- FR. A-stage navigation frame-rate unlock (trial build only) ----
-    if TRIAL:
+    # ---- FR. navigation frame-rate unlock (official + trial builds) ----
+    if True:
         fdir = os.path.join(bd, 'com', 'dsh', 'amapskinhook')
         frp = os.path.join(fdir, 'FrameRateUnlock.smali')
         hookp = os.path.join(fdir, 'FrameRateUnlock$FpsHook.smali')
         tickp = os.path.join(fdir, 'FrameRateUnlock$FpsTick.smali')
-        check('FR1 FrameRateUnlock + 2 named nested classes, no anonymous class',
-              all(os.path.isfile(p) for p in (frp, hookp, tickp))
+        fr_extra = [os.path.join(fdir, 'FrameRateUnlock$%s.smali' % n)
+                    for n in ('SurfaceFpsHook', 'FpsPulse', 'FpsForce')]
+        check('FR1 FrameRateUnlock + 5 named nested classes, no anonymous class',
+              all(os.path.isfile(p) for p in [frp, hookp, tickp] + fr_extra)
               and not os.path.isfile(os.path.join(fdir, 'FrameRateUnlock$1.smali')))
         fr_smali = open(frp, 'r', encoding='utf-8').read() if os.path.isfile(frp) else ''
         fhook = open(hookp, 'r', encoding='utf-8').read() if os.path.isfile(hookp) else ''
@@ -328,11 +336,14 @@ def main():
               and '"frame_rate_unlock"' in ui_src
               and 'entry_switches.json' in fr_java
               and '"frame_rate_unlock"' in fr_java)
-        check('FR7 no native-layer / VMap / surface / biz hooks in A-stage',
-              all(k not in fr_smali for k in ('nativeSetRenderFps',
-                                              'VMapSceneWrapper',
-                                              'setFrameRate',
-                                              'setBusinessDataParamater')))
+        check('FR7 B-stage pacing driver: native/VMap/Surface hooks + pulses present',
+              all(k in fr_smali for k in ('nativeSetRenderFps',
+                                          'VMapSceneWrapper',
+                                          'setFrameRate',
+                                          'requestMapRender', 'requestRender',
+                                          'resetRenderTimeInTouch',
+                                          'HandlerThread'))
+              and 'setBusinessDataParamater' not in fr_smali)
 
     sa = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'SettingsActivity.smali'),
               'r', encoding='utf-8').read()
@@ -416,6 +427,12 @@ def main():
 
     ns_path = os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'NativeStore.smali')
     ns_text = open(ns_path, 'r', encoding='utf-8').read() if os.path.isfile(ns_path) else ''
+    vh_path = os.path.join(bd, 'com', 'dsh', 'amapskinhook',
+                           'NativeStore$VoiceInitHook.smali')
+    vh_text = open(vh_path, 'r', encoding='utf-8').read() if os.path.isfile(vh_path) else ''
+    vl_path = os.path.join(bd, 'com', 'dsh', 'amapskinhook',
+                           'NativeStore$VoiceListHook.smali')
+    vl_text = open(vl_path, 'r', encoding='utf-8').read() if os.path.isfile(vl_path) else ''
     check('I5 activation denials are window-gated AOS patches only',
           'ZhouUnlock;->patchSet' in ns_text
           and 'ZhouUnlock;->patchUse' in ns_text
@@ -423,6 +440,16 @@ def main():
           and 'ZHOU_DENY_DUMP' not in ns_text
           and r'\"code\":95' in zo
           and r'\"code\":\"100000\"' in zo)
+    check('I6 cold-start voice: init restore + using-voice cache sync + skip duplicate set',
+          all(k in vh_text for k in ('VOICE_INIT_PIN', 'VOICE_INIT_PIN_NATURAL',
+                                     'current_voice_ipId',
+                                     'current_voice_strVersion'))
+          and all(k in vl_text for k in ('VOICE_CACHE_PIN_LIST', 'VoiceSquareSpUtil'))
+          and all(k in ns_text for k in ('VOICE_CACHE_PIN', 'VOICE_CACHE_MISS',
+                                         'VOICE_PIN_APPLY_SKIP',
+                                         'VoiceSqureUtil', 'VoiceSquareSpUtil'))
+          and 'VOICE_PIN_APPLIED' in ns_text
+          and 'downloadAndSetVoiceIP' in ns_text)
 
     # ---------------- H. native (non-AJX) store channel ----------------
     ns = os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'NativeStore.smali')

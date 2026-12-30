@@ -296,8 +296,15 @@ def main():
     commit_files(c, args.repo, branch, files, version)
     release_body = (
         "## 高德噜噜 %s 增强版\n\n"
-        "- 新增导航态引擎帧率解锁：仅导航态解除引擎限频（默认 60 帧 / 下限 30 帧），"
-        "设置页「导航帧率解锁」开关可一键回退，不影响非导航页面。\n"
+        "- 修复冷启动每次打开都重设一遍语音：`VoiceIpEngine.init` 已是 pin 直接放行（`VOICE_INIT_PIN_NATURAL`），"
+        "缓存仍是默认 123 但 pin 已生效时把 init JSON 改写成 pin id + 版本（`VOICE_INIT_PIN`），并定时把宿主 "
+        "`NaviTtsUsingVoiceJsonData` 缓存对齐 pin（`VOICE_CACHE_PIN`）；`applyPinnedVoice` 在这些情况下跳过 "
+        "`downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`）。\n"
+        "- 修复导航掉帧：`FrameRateUnlock` 扩到 29 条 hook（`GLMapEngine` 公开 setter + 6 个 native "
+        "`nativeSet*Fps`、`AMapController`、`VMapSceneWrapper`、`MapViewImpl/NewMapViewImpl#setNormalRenderFps`、"
+        "AJX、`Surface#setFrameRate`），`min_fps` 抬到 60；导航态后台线程 300ms `resetRenderTimeInTouch` "
+        "+ 16ms `requestMapRender/requestRender` 保帧。实测导航静止 12 fps → 60 fps，滑动期间稳定 60 fps；"
+        "非导航态自动停止，设置页「导航帧率解锁」开关可一键回退。\n"
         "- 修复导航开始时语音回退小高老师：自动查询默认语音不再清空语音 pin，"
         "并重定向为已选周同学语音（`VOICE_INFO_REDIRECT` / `VOICE_KEEP_PIN_AUTO123`）。\n"
         "- 修复导航车标回退默认/胖虎：`using/simple` 的 `resourceType=6` 条目按模块状态 "
@@ -308,7 +315,7 @@ def main():
         "- 延续 2.0.6：公益免费声明、GitHub Releases 更新联动、酷安主页、开屏加固；"
         "周同学语音/皮肤/车标本地权益与领航员冷启动持久化。\n"
         "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`。\n"
-        "- 回归基线：84 PASS / 0 FAIL。\n\n"
+        "- 回归基线：85 PASS / 0 FAIL。\n\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (version, version, repo["html_url"] + "/blob/" + branch + "/README.md")
     rel = ensure_release(
