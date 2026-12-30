@@ -26,9 +26,9 @@ ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
 TRIAL = os.environ.get('LULU_TEST_APK')
-EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.9')
+EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.10')
 EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15,
-               '2.0.9': 16}[EXPECT_VERSION]
+               '2.0.9': 16, '2.0.10': 17}[EXPECT_VERSION]
 APK = TRIAL or 'D:/Users/Desktop/高德噜噜%s_增强版.apk' % EXPECT_VERSION
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
@@ -160,7 +160,10 @@ def main():
                      'com/dsh/amapskinhook/FrameRateUnlock$FpsTick.smali',
                      'com/dsh/amapskinhook/FrameRateUnlock$SurfaceFpsHook.smali',
                      'com/dsh/amapskinhook/FrameRateUnlock$FpsPulse.smali',
-                     'com/dsh/amapskinhook/FrameRateUnlock$FpsForce.smali'}
+                     'com/dsh/amapskinhook/FrameRateUnlock$FpsForce.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$AdviseFpsHook.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$DropFrameGuardHook.smali',
+                     'com/dsh/amapskinhook/FrameRateUnlock$RenderPacerHook.smali'}
     check('B1 ADDED exactly LocalAssets + LuluUi UI layer',
           set(added) == expect_added, added)
     check('B2 REMOVED nothing', removed == [], removed)
@@ -304,8 +307,9 @@ def main():
         hookp = os.path.join(fdir, 'FrameRateUnlock$FpsHook.smali')
         tickp = os.path.join(fdir, 'FrameRateUnlock$FpsTick.smali')
         fr_extra = [os.path.join(fdir, 'FrameRateUnlock$%s.smali' % n)
-                    for n in ('SurfaceFpsHook', 'FpsPulse', 'FpsForce')]
-        check('FR1 FrameRateUnlock + 5 named nested classes, no anonymous class',
+                    for n in ('SurfaceFpsHook', 'FpsPulse', 'FpsForce',
+                              'AdviseFpsHook', 'DropFrameGuardHook', 'RenderPacerHook')]
+        check('FR1 FrameRateUnlock + 8 named nested classes, no anonymous class',
               all(os.path.isfile(p) for p in [frp, hookp, tickp] + fr_extra)
               and not os.path.isfile(os.path.join(fdir, 'FrameRateUnlock$1.smali')))
         fr_smali = open(frp, 'r', encoding='utf-8').read() if os.path.isfile(frp) else ''
@@ -335,6 +339,7 @@ def main():
               isinstance(man.get('frame_rate'), dict)
               and man['frame_rate'].get('enabled') is True
               and man['frame_rate'].get('nav_only') is True
+              and man['frame_rate'].get('egl_guard') is True
               and '"frame_rate_unlock"' in ui_src
               and 'entry_switches.json' in fr_java
               and '"frame_rate_unlock"' in fr_java)
@@ -346,6 +351,20 @@ def main():
                                           'resetRenderTimeInTouch',
                                           'HandlerThread'))
               and 'setBusinessDataParamater' not in fr_smali)
+        fr_all = fr_smali + ''.join(
+            open(p, 'r', encoding='utf-8').read() for p in fr_extra)
+        check('FR8 EGL guard is a built-in feature, switch defaults on, manifest-gated',
+              all(k in fr_all for k in ('getAdviseFPS', 'OnEGLAutoDropFrame',
+                                        'OnEGLRenderFrame', 'EGL_GUARD installed',
+                                        'LockSupport', 'fps_egl_guard', 'eglActive'))
+              and 'fps_egl_guard' in ui_src
+              and '"fps_egl_guard"' in fr_java
+              and 'optBoolean("fps_egl_guard", true)' in fr_java
+              and 'optBoolean("egl_guard", true)' in fr_java
+              and 'sEglGuard = true' in fr_java
+              and '"fps_egl_guard", "1"' in ui_src
+              and 'getBoolean("fps_egl_guard", true)' in ui_src
+              and '借鉴' not in ui_src)
 
     sa = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'SettingsActivity.smali'),
               'r', encoding='utf-8').read()

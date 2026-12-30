@@ -38,10 +38,10 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 WORK = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BUNDLE = os.path.join(WORK, "github_bundle")
-DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.9.zip"
-DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.9_增强版.apk"
+DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.10.zip"
+DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.10_增强版.apk"
 DEFAULT_REPO = "gaodellulu"
-DEFAULT_TAG = "v2.0.9"
+DEFAULT_TAG = "v2.0.10"
 
 
 class GitHubError(RuntimeError):
@@ -296,7 +296,10 @@ def main():
     commit_files(c, args.repo, branch, files, version)
     release_body = (
         "## 高德噜噜 %s 增强版\n\n"
-        "- 版本号升级至 2.0.9（versionCode 16），2.0.7 与旧 2.0.8 用户可在高德开屏检测或设置页「检查更新」收到新版本提示；内容与 2.0.8 修复版一致（若已装旧 2.0.8 请装 2.0.9 获取顺风车修复）。\n"
+        "- 版本号升级至 2.0.10（versionCode 17），2.0.9 及更早版本用户可在高德开屏检测或设置页「检查更新」收到新版本提示。\n"
+        "- 正式融合「帧率 EGL 守护」（设置页独立开关 `fps_egl_guard`，默认开，可单独关闭；清单 `frame_rate.egl_guard`）："
+        "导航态 `GLMapEngine#getAdviseFPS` 返回目标帧率、`OnEGLAutoDropFrame` 拦截宿主自动掉帧、`OnEGLRenderFrame` 在非主线程按 1/60s 周期节流；"
+        "按精确参数签名过滤，与既有「导航帧率解锁」（29 条 hook + 保帧线程）叠加，非导航或开关关闭时不生效。\n"
         "- 冷启动不再每次重设语音：`VoiceIpEngine.init` 的 `current_voice_ipId` 已是 pin 时直接放行"
         "（`VOICE_INIT_PIN_NATURAL`）；宿主缓存仍为 123 但 pin 已生效时改写 init JSON 为 pin id + 版本"
         "（`VOICE_INIT_PIN`），并定时把 `NaviTtsUsingVoiceJsonData` 缓存对齐 pin（`VOICE_CACHE_PIN`）；"
@@ -312,8 +315,8 @@ def main():
         "`private_car` 接口并吞掉 AJX `onSuccess` 回调；`AdBlock.hitUrl` 现对包含 `private_car` 的 URL 直接放行，"
         "首页顺风车入口的乘客/车主/车主服务/车主奖励四个标签与「立即成为车主」页均可正常加载。\n"
         "- 高德开屏静默检查更新与设置页 GitHub 更新联动；公益免费声明、酷安主页、开屏加固、LSPosed 设置入口保持。\n"
-        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`。\n"
-        "- 回归基线：86 PASS / 0 FAIL。\n\n"
+        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（207,580 B，038 头校验）。\n"
+        "- 回归基线：87 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks：EGL 守护默认开、清单可关、精确签名、非导航不生效）。\n\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (version, version, repo["html_url"] + "/blob/" + branch + "/README.md")
     rel = ensure_release(

@@ -7,7 +7,8 @@
     "nav_only": true,
     "touch_keep": true,
     "force_render": true,
-    "note": "B-stage: navigation-only fps clamp + touch pulse + 16ms force render; UI switch frame_rate_unlock"
+    "egl_guard": true,
+    "note": "navigation-only fps clamp + touch pulse + 16ms force render + EGL guard (getAdviseFPS/OnEGLAutoDropFrame/OnEGLRenderFrame); UI switches frame_rate_unlock + fps_egl_guard (both default on)"
   },
   "clear_pin_once": "fix-20261226-2",
   "shop_owned": {

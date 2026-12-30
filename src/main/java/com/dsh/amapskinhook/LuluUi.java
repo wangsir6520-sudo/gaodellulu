@@ -96,7 +96,8 @@ public final class LuluUi {
         {"\uD83C\uDFAE", "去游戏中心", "剪枝游戏中心 / 小游戏 / 游戏推荐 入口", "kill_game", "1"},
         {"\uD83C\uDFC6", "去除扫街榜", "剪枝首页「高德扫街榜」入口与榜单推荐", "kill_saojie", "1"},
         {"\uD83E\uDDED", "去除探索", "剪枝底部「探索」标签与探索信息流入口", "kill_explore", "1"},
-        {"\u26A1", "导航帧率解锁", "仅导航态解除引擎限频（默认 60 帧），不影响非导航页面", "frame_rate_unlock", "1"}
+        {"\u26A1", "导航帧率解锁", "仅导航态解除引擎限频（默认 60 帧），不影响非导航页面", "frame_rate_unlock", "1"},
+        {"\uD83D\uDEE1", "帧率 EGL 守护", "导航中 getAdviseFPS 返回目标帧率、阻断自动掉帧、非主线程渲染节流（默认开，与导航帧率解锁联动）", "fps_egl_guard", "1"}
     };
 
     // key, label, default("1"/"0") -- used by the runtime diagnostics card and reset.
@@ -115,13 +116,14 @@ public final class LuluUi {
         {"kill_explore", "\u53bb\u9664\u63a2\u7d22", "1"},
         {"kill_bubble", "\u5730\u56fe\u8fd0\u8425\u6c14\u6ce1", "0"},
         {"debug_log", "\u8c03\u8bd5\u65e5\u5fd7", "0"},
-        {"frame_rate_unlock", "\u5bfc\u822a\u5e27\u7387\u89e3\u9501", "1"}
+        {"frame_rate_unlock", "\u5bfc\u822a\u5e27\u7387\u89e3\u9501", "1"},
+        {"fps_egl_guard", "\u5e27\u7387 EGL \u5b88\u62a4", "1"}
     };
 
     private static final String[] BOOL_KEYS = {
         "skin_enable", "seed", "keep_skin", "kill_splash", "kill_ops_feed", "kill_bubble",
         "kill_wallet", "kill_follow", "kill_feed", "kill_game", "kill_saojie",
-        "kill_explore", "debug_log", "frame_rate_unlock"
+        "kill_explore", "debug_log", "frame_rate_unlock", "fps_egl_guard"
     };
 
     private static final String GUIDE =
@@ -152,6 +154,8 @@ public final class LuluUi {
         + "kill_saojie 去除首页「高德扫街榜」入口（默认开）\n"
         + "kill_explore 去除底部「探索」标签与探索入口（默认开）\n"
         + "kill_bubble 实验性：拦截 hint / marquee（默认关）\n"
+        + "frame_rate_unlock 导航帧率解锁（默认开）\n"
+        + "fps_egl_guard 帧率 EGL 守护（默认开；导航中 getAdviseFPS 返回目标帧率、阻断 OnEGLAutoDropFrame 自动掉帧、非主线程 OnEGLRenderFrame 渲染节流，仅导航态生效）\n"
         + "debug_log 调试日志（默认关）\n\n"
         + "【四、关闭本地 VIP】\n"
         + "/data/user/0/com.autonavi.minimap/files/.amap_skin_lsp_config.json\n"
@@ -176,7 +180,8 @@ public final class LuluUi {
         + "2.0.6 新增公益免费声明弹窗、GitHub Releases 版本更新联动与作者酷安主页入口（coolapk.com/u/45496385）；加固开屏广告原生通道拦截；导航期间暂停主线程巡检与高频响应扫描以缓解掉帧。\n"
         + "2.0.7 新增导航态引擎帧率解锁（默认 60 帧、可用「导航帧率解锁」开关一键回退）；修复导航开始时语音回退小高老师、导航车标回退默认/胖虎的问题；首页扫街榜/天气卡/探索 tab 清理防复发；高德开屏时静默检查 GitHub 新版本（浅色提示弹窗、同版本只提示一次）。\n"
         + "2.0.8 正式版：冷启动不再每次重复设置语音（init 已是 pin 直接放行并跳过重放，同时对齐宿主语音缓存）；导航帧率解锁实测导航静止 12 → 60 帧、拖动地图保持 60 帧；修复顺风车车主页一直转圈打不开（运营推荐流拦截不再吞掉顺风车 private_car 接口回调）；版本号升至 2.0.8（versionCode 15），2.0.7 用户可在应用内收到更新提示。\n"
-        + "2.0.9 正式版：版本号升至 2.0.9（versionCode 16），内容与 2.0.8 修复版一致——冷启动不再每次重设语音、导航 60 帧、顺风车车主页可正常打开；2.0.7/旧 2.0.8 用户可在高德开屏检测或设置页「检查更新」收到新版提示。";
+        + "2.0.9 正式版：版本号升至 2.0.9（versionCode 16），内容与 2.0.8 修复版一致——冷启动不再每次重设语音、导航 60 帧、顺风车车主页可正常打开；2.0.7/旧 2.0.8 用户可在高德开屏检测或设置页「检查更新」收到新版提示。\n"
+        + "2.0.10 正式版：融合导航帧率 EGL 守护（GLMapEngine 的 getAdviseFPS / OnEGLAutoDropFrame / OnEGLRenderFrame 三通道，仅导航态生效；设置页「帧率 EGL 守护」开关默认开、可单独关闭）；版本号升至 2.0.10（versionCode 17），2.0.9 用户可在高德开屏检测或设置页「检查更新」收到新版提示。";
 
     private static WeakReference<LuluUi> current;
 
@@ -1460,7 +1465,8 @@ public final class LuluUi {
         };
         String json = "{\"kill_saojie\":" + sp.getBoolean("kill_saojie", true)
                 + ",\"kill_explore\":" + sp.getBoolean("kill_explore", true)
-                + ",\"frame_rate_unlock\":" + sp.getBoolean("frame_rate_unlock", true) + "}";
+                + ",\"frame_rate_unlock\":" + sp.getBoolean("frame_rate_unlock", true)
+                + ",\"fps_egl_guard\":" + sp.getBoolean("fps_egl_guard", true) + "}";
         for (int i = 0; i < paths.length; i++) {
             try {
                 File f = new File(paths[i]);

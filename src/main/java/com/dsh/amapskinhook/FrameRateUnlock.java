@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.lang.reflect.Method;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Navigation frame-rate unlock (A-stage setters + B-stage pacing driver).
@@ -20,9 +21,13 @@ import java.lang.reflect.Method;
  *  - Every hook callback early-returns unless FrameRateUnlock is enabled AND
  *    EntryCleaner.isNavigatingFast() is true. Non-navigation pages are never
  *    touched, so the NAV_OPT pacing guard is not counteracted.
- *  - Parameter rewriting / pacing calls only: no setResult(), no response-body
- *    rewrite, no original-chain helper patch. Hooks are installed once and
- *    never unhooked.
+ *  - FPS setter hooks only rewrite parameters (no setResult). The EGL guard
+ *    is a first-class feature of this module (independent switch
+ *    fps_egl_guard, default on; manifest frame_rate.egl_guard): three
+ *    GLMapEngine hooks that setResult for getAdviseFPS / OnEGLAutoDropFrame
+ *    and pace OnEGLRenderFrame; all are inert unless the switch is on. No
+ *    response-body rewrite, no original-chain helper patch. Hooks are
+ *    installed once and never unhooked.
  *  - No anonymous classes. Named nested classes (FpsHook, FpsTick,
  *    SurfaceFpsHook, FpsPulse, FpsForce) keep classes2.dex deterministic.
  *  - Config comes from local_assets.json (frame_rate section) plus one UI
@@ -98,6 +103,9 @@ public final class FrameRateUnlock {
     private static boolean sEnabled;
     private static boolean sUiEnabled = true;
     private static boolean sInstalled;
+    private static volatile boolean sEglGuard = true;
+    private static int sEglLogBudget;
+    private static long sEglPacerLogAt;
     private static int sTargetFps = 60;
     private static int sMinFps = 60;
     private static boolean sTouchKeep = true;
@@ -141,6 +149,7 @@ public final class FrameRateUnlock {
             sMinFps = clamp(fr.optInt("min_fps", sTargetFps), 1, sTargetFps);
             sTouchKeep = fr.optBoolean("touch_keep", true);
             sForceRender = fr.optBoolean("force_render", true);
+            sEglGuard = fr.optBoolean("egl_guard", true);
             if (!fr.optBoolean("nav_only", true)) {
                 log("nav_only forced true");
             }
@@ -167,11 +176,12 @@ public final class FrameRateUnlock {
             } catch (Throwable t) {
                 log("hook MISS " + SURFACE_CLASS + "#setFrameRate " + t);
             }
+            installEglGuardHooks(host);
             startTick();
             log("installed hooks=" + ok + "/" + (HOOKS.length + 1)
                     + " target=" + sTargetFps + " min=" + sMinFps
                     + " touch=" + sTouchKeep + " force=" + sForceRender
-                    + " ui=" + sUiEnabled);
+                    + " ui=" + sUiEnabled + " egl=" + sEglGuard);
         } catch (Throwable t) {
             log("install failed " + t);
         }
@@ -203,6 +213,76 @@ public final class FrameRateUnlock {
         }
     }
 
+    /**
+     * EGL-side guard. Same GLMapEngine channels as MapAdKiller's AmapFpsCap,
+     * re-implemented from scratch in this module as a first-class feature:/n     *  - GLMapEngine#getAdviseFPS(int): return the target fps while navigating
+     *  - GLMapEngine#OnEGLAutoDropFrame(int,int,boolean): swallow host drop-frame
+     *  - GLMapEngine#OnEGLRenderFrame(int,int): pace non-main render threads to
+     *    1e9 / target fps with LockSupport.parkNanos
+     * All three are inert unless fps_egl_guard is on (default on; manifest
+     * frame_rate.egl_guard), frame_rate_unlock is on, and the host is
+     * navigating.
+     */
+    private static void installEglGuardHooks(ClassLoader host) {
+        int ok = 0;
+        try {
+            Class<?> eng = Class.forName(ENGINE_CLASS, false, host);
+            if (hookEglMethod(eng, "getAdviseFPS",
+                    new Class<?>[]{int.class}, new AdviseFpsHook())) ok++;
+            if (hookEglMethod(eng, "OnEGLAutoDropFrame",
+                    new Class<?>[]{int.class, int.class, boolean.class},
+                    new DropFrameGuardHook())) ok++;
+            if (hookEglMethod(eng, "OnEGLRenderFrame",
+                    new Class<?>[]{int.class, int.class}, new RenderPacerHook())) ok++;
+            log("EGL_GUARD installed hooks=" + ok + "/3");
+        } catch (Throwable t) {
+            log("EGL_GUARD engine resolve failed " + t);
+        }
+    }
+
+    private static boolean hookEglMethod(Class<?> cls, String name,
+                                         Class<?>[] sig, XC_MethodHook cb) {
+        try {
+            Method m = null;
+            try {
+                m = cls.getDeclaredMethod(name, sig);
+            } catch (Throwable t) {
+                try {
+                    m = cls.getMethod(name, sig);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (m == null) {
+                log("EGL_GUARD anchor_miss " + name);
+                return false;
+            }
+            // This LSPosed build exposes only hookAllMethods on the legacy
+            // XposedBridge shim; callbacks filter on the exact signature.
+            XposedBridge.hookAllMethods(cls, name, cb);
+            log("EGL_GUARD hook OK " + name);
+            return true;
+        } catch (Throwable t) {
+            log("EGL_GUARD hook MISS " + name + " " + t);
+            return false;
+        }
+    }
+
+    /** Exact parameter-type match, e.g. sigIs(p, int.class, int.class). */
+    private static boolean sigIs(XC_MethodHook.MethodHookParam p, Class<?>... types) {
+        if (p == null || !(p.method instanceof Method)) return false;
+        Class<?>[] ps = ((Method) p.method).getParameterTypes();
+        if (ps.length != types.length) return false;
+        for (int i = 0; i < ps.length; i++) {
+            if (ps[i] != types[i]) return false;
+        }
+        return true;
+    }
+
+    /** True only while all gates are open: manifest + UI switch + navigation. */
+    private static boolean eglActive() {
+        return sEnabled && sUiEnabled && sEglGuard && EntryCleaner.isNavigatingFast();
+    }
+
     private static void startTick() {
         try {
             sHandler = new Handler(Looper.getMainLooper());
@@ -223,7 +303,9 @@ public final class FrameRateUnlock {
                 if (!f.exists()) continue;
                 String text = readAll(f);
                 if (text == null) continue;
-                sUiEnabled = new JSONObject(text).optBoolean("frame_rate_unlock", true);
+                JSONObject sw = new JSONObject(text);
+                sUiEnabled = sw.optBoolean("frame_rate_unlock", true);
+                sEglGuard = sw.optBoolean("fps_egl_guard", true);
                 return;
             } catch (Throwable ignored) {
             }
@@ -554,6 +636,83 @@ public final class FrameRateUnlock {
                     sForceCount++;
                 }
                 if (sBgHandler != null) sBgHandler.postDelayed(this, 16L);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** GLMapEngine#getAdviseFPS(int): report the target fps while navigating. */
+    static final class AdviseFpsHook extends XC_MethodHook {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+            if (!eglActive()) return;
+            try {
+                if (!sigIs(p, int.class)) return;
+                if (((Method) p.method).getReturnType() != int.class) return;
+                p.setResult(Integer.valueOf(sTargetFps));
+                if (sEglLogBudget < 12) {
+                    sEglLogBudget++;
+                    log("EGL_ADVISE engine=" + p.args[0] + " -> " + sTargetFps);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** GLMapEngine#OnEGLAutoDropFrame(int,int,boolean): block host drop-frame. */
+    static final class DropFrameGuardHook extends XC_MethodHook {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+            if (!eglActive()) return;
+            try {
+                if (!sigIs(p, int.class, int.class, boolean.class)) return;
+                if (((Method) p.method).getReturnType() != Void.TYPE) return;
+                p.setResult(null);
+                if (sEglLogBudget < 12) {
+                    sEglLogBudget++;
+                    log("EGL_DROP_BLOCK " + p.method.getName());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * GLMapEngine#OnEGLRenderFrame(int,int): cap non-main render threads to
+     * the target rate. Uses a deadline (nextAt) so the average rate converges
+     * on target; catches up / resets after long stalls; never parks the main
+     * thread and never parks for more than one period.
+     */
+    static final class RenderPacerHook extends XC_MethodHook {
+        private long nextAt;
+
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+            if (!eglActive()) return;
+            try {
+                if (!sigIs(p, int.class, int.class)) return;
+                int target = sTargetFps;
+                if (target <= 0) return;
+                if (Looper.myLooper() == Looper.getMainLooper()) return;
+                long period = 1000000000L / target;
+                long now = System.nanoTime();
+                if (nextAt == 0L || now - nextAt > period * 8L) {
+                    nextAt = now;
+                }
+                long wait = nextAt + period - now;
+                if (wait > 0L && wait <= period) {
+                    LockSupport.parkNanos(wait);
+                    nextAt += period;
+                } else if (wait <= 0L) {
+                    nextAt = now;
+                } else {
+                    nextAt += period;
+                }
+                long n = System.currentTimeMillis();
+                if (n - sEglPacerLogAt > 5000L) {
+                    sEglPacerLogAt = n;
+                    log("EGL_PACER target=" + target + " period_ns=" + period);
+                }
             } catch (Throwable ignored) {
             }
         }

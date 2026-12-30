@@ -10,8 +10,9 @@ public abstract class XC_MethodHook {
         public Member method;
         public Object result;
         public Throwable throwable;
+        public boolean returnEarly;
         public Object getResult() { return result; }
-        public void setResult(Object result) { this.result = result; }
+        public void setResult(Object result) { this.result = result; this.returnEarly = true; }
         public void setThrowable(Throwable t) {}
     }
     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {}

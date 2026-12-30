@@ -4,6 +4,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 
 /** JVM tests for the A-stage navigation-only fps clamp. */
 public final class FrameRateUnlockTest {
@@ -49,6 +50,8 @@ public final class FrameRateUnlockTest {
                 "{\"version\":3,\"frame_rate\":{\"enabled\":true,"
                         + "\"target_fps\":90,\"min_fps\":45,\"nav_only\":false}}");
         ok(getBool(FrameRateUnlock.class, "sEnabled"), "enabled manifest turns layer on");
+        ok(getBool(FrameRateUnlock.class, "sEglGuard"),
+                "egl guard defaults on when manifest omits egl_guard");
         Field tf = FrameRateUnlock.class.getDeclaredField("sTargetFps");
         tf.setAccessible(true);
         Field mf = FrameRateUnlock.class.getDeclaredField("sMinFps");
@@ -129,6 +132,69 @@ public final class FrameRateUnlockTest {
         FrameRateUnlock.onNaviChanged();
         ok(true, "tick and onNaviChanged are exception-safe");
 
+        // Manifest can still explicitly turn the EGL guard off.
+        setBool(FrameRateUnlock.class, "sInstalled", false);
+        FrameRateUnlock.install(FrameRateUnlockTest.class.getClassLoader(),
+                "{\"version\":3,\"frame_rate\":{\"enabled\":true,"
+                        + "\"target_fps\":90,\"min_fps\":45,\"egl_guard\":false}}");
+        ok(!getBool(FrameRateUnlock.class, "sEglGuard"),
+                "manifest egl_guard=false switches EGL guard off");
+        ok(getBool(FrameRateUnlock.class, "sEnabled"),
+                "manifest egl_guard=false keeps the fps layer enabled");
+
+        // ---- EGL guard (fps_egl_guard): independent switch gates all three hooks ----
+        setBool(FrameRateUnlock.class, "sEnabled", true);
+        setBool(FrameRateUnlock.class, "sUiEnabled", true);
+        setBool(EntryCleaner.class, "sNaviServiceActive", true);
+        setBool(FrameRateUnlock.class, "sEglGuard", false);
+        Method mAdv = FakeEgl.class.getDeclaredMethod("getAdviseFPS", int.class);
+        XC_MethodHook.MethodHookParam pa = new XC_MethodHook.MethodHookParam();
+        pa.method = mAdv;
+        pa.args = new Object[]{Integer.valueOf(1)};
+        new FrameRateUnlock.AdviseFpsHook().beforeHookedMethod(pa);
+        ok(!pa.returnEarly && pa.getResult() == null,
+                "egl guard off leaves getAdviseFPS untouched");
+        setBool(FrameRateUnlock.class, "sEglGuard", true);
+        new FrameRateUnlock.AdviseFpsHook().beforeHookedMethod(pa);
+        ok(pa.returnEarly && Integer.valueOf(90).equals(pa.getResult()),
+                "egl guard on forces getAdviseFPS to target_fps");
+
+        Method mDrop = FakeEgl.class.getDeclaredMethod("OnEGLAutoDropFrame",
+                int.class, int.class, boolean.class);
+        XC_MethodHook.MethodHookParam pd = new XC_MethodHook.MethodHookParam();
+        pd.method = mDrop;
+        pd.args = new Object[]{Integer.valueOf(1), Integer.valueOf(2), Boolean.TRUE};
+        new FrameRateUnlock.DropFrameGuardHook().beforeHookedMethod(pd);
+        ok(pd.returnEarly, "egl guard on swallows OnEGLAutoDropFrame");
+
+        // Wrong signature overload must never be touched.
+        Method mWrong = FakeEgl.class.getDeclaredMethod("getAdviseFPS", int.class, int.class);
+        XC_MethodHook.MethodHookParam pw = new XC_MethodHook.MethodHookParam();
+        pw.method = mWrong;
+        pw.args = new Object[]{Integer.valueOf(1), Integer.valueOf(2)};
+        new FrameRateUnlock.AdviseFpsHook().beforeHookedMethod(pw);
+        ok(!pw.returnEarly, "advise hook ignores non-matching overload");
+
+        // Non-navigation keeps all EGL hooks inert even when switch is on.
+        setBool(EntryCleaner.class, "sNaviServiceActive", false);
+        XC_MethodHook.MethodHookParam pn = new XC_MethodHook.MethodHookParam();
+        pn.method = mAdv;
+        pn.args = new Object[]{Integer.valueOf(1)};
+        new FrameRateUnlock.AdviseFpsHook().beforeHookedMethod(pn);
+        ok(!pn.returnEarly, "egl guard respects navigation gate");
+
+        // Pacer hook must be exception-safe on the JVM stubs.
+        new FrameRateUnlock.RenderPacerHook().beforeHookedMethod(
+                new XC_MethodHook.MethodHookParam());
+        ok(true, "render pacer hook is exception-safe");
+
         System.out.println("ALL FRAME RATE TESTS PASSED (" + checks + " checks)");
+    }
+
+    static final class FakeEgl {
+        public int getAdviseFPS(int id) { return 30; }
+        public int getAdviseFPS(int id, int x) { return 30; }
+        public void OnEGLAutoDropFrame(int a, int b, boolean c) {}
+        public void OnEGLRenderFrame(int a, int b) {}
     }
 }

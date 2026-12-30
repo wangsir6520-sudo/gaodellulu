@@ -1,6 +1,6 @@
-# 高德噜噜 LSPosed 模块（2.0.9 / versionCode 16）
+# 高德噜噜 LSPosed 模块（2.0.10 / versionCode 17）
 
-面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.9 相对 2.0.8 升级版本号（让 2.0.7 与旧 2.0.8 用户可在应用内收到更新），功能与 2.0.8 修复版一致：冷启动语音不重设、导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）、顺风车车主页正常加载。
+面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.10 在 2.0.9 基础上正式融合「帧率 EGL 守护」（独立开关 `fps_egl_guard`，默认开，可单独关闭），并升级版本号（versionCode 17）让 2.0.9 及更早版本用户可在应用内收到更新。2.0.9 起已包含：冷启动语音不重设、导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）与顺风车车主页正常加载。
 
 ## 功能
 
@@ -10,6 +10,7 @@
 - **首页入口清理**（`EntryCleaner`）：隐藏扫街榜卡片、启动模板占位块与「探索」tab；所有视图层清理均限定在首页子树（`MapHomePageContentView` / `NewQuickServiceView` / `QSScrollContainerV2`），不影响「我的」、皮肤详情、商品评价、商城等其他 AJX 页面；只收缩 `AjxList2` 自身高度与裁剪白色底板，保持原生抽屉滑动。
 - **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
 - **导航态帧率解锁**（`FrameRateUnlock`）：清单 `frame_rate` 段 + 设置页「导航帧率解锁」开关双门控；仅导航态按方法参数索引钳制引擎 fps，共 29 条 hook：`GLMapEngine` 6 个公开 setter + 6 个 `private static native nativeSet*Fps`、`AMapController` 5 条、`VMapSceneWrapper` 5 条（含 native）、`MapViewImpl` / `NewMapViewImpl#setNormalRenderFps`、AJX `ModuleMap` / `ModuleAmapCanvas`、`Surface#setFrameRate`；`setFpsControllerEnable` / timer 强制关闭、`setInUserAction` 强制 true；每 2s 通过 `AMapController.getInstance() → getGLMapEngine() → getEngineIDs(0..3)` 复刷并把 `min_fps` 抬到 60。导航态后台线程 `AmapFpsPulse`：300ms `resetRenderTimeInTouch`（每 4 次补 `resetRenderTime`）+ 16ms `requestMapRender` / `requestRender` 持续施压保帧；退出导航、关闭开关或非导航态自动停止，不触碰其他页面。实测导航静止 12 fps → 60 fps、滑动期间稳定 60 fps（`dumpsys SurfaceFlinger --latency`）。
+- **帧率 EGL 守护**（`FrameRateUnlock` 内置，默认开）：`GLMapEngine` 三个 EGL 通道——`getAdviseFPS(int)` 在导航态返回目标帧率、`OnEGLAutoDropFrame(int,int,boolean)` 吞掉自动掉帧、`OnEGLRenderFrame(int,int)` 仅在非主线程按 `1e9 / target_fps` 周期 `LockSupport.parkNanos` 节流；按精确参数签名匹配（`int` / `int,int,boolean` / `int,int`），与既有 29 条帧率 hook 叠加生效。门控：`frame_rate.egl_guard`（默认 true）+ 设置页独立开关 `fps_egl_guard`（默认开）+ 导航态；任一关闭即全部惰性返回。`hookMethod` 在部分 LSPosed 版本不可用，故统一用 `hookAllMethods` + 精确签名过滤，安装日志 `EGL_GUARD installed hooks=3/3`。
 - **导航态语音与车标保持**（`EntryCleaner` / `NativeStore`）：导航开始时自动查询默认语音不再清空 pin 并重定向为已选语音；`using/simple` 的 `resourceType=6` 条目按 `active.logo` 对齐 `carlogoInfo` 与 `detail`，避免导航车标回退默认/胖虎。
 - **顺风车接口白名单**（`AdBlock`）：`kill_ops_feed` 的 `OPS_KEYS` 含宽泛片段 `/ws/valueadded/`，会误伤顺风车 `/ws/valueadded/private_car/*` 与 `/ws/shield/maps/valueadded/private_car/*`，其 `AjxCallback.onSuccess` 被吞掉导致顺风车车主页一直转圈；`AdBlock.hitUrl` 对包含 `private_car` 的 URL 直接返回 null 放行，其余运营推荐拦截不变。
 - **开屏检测更新与浅色弹窗**（`LuluUi` / `EntryCleaner`）：高德冷启动首帧 Decor tick（`sTicks==1`）触发 `checkUpdateOnHostResume`，进程内 5 分钟节流、独立线程 GET `releases/latest`（8s 超时），仅发现严格新版本时用显式 `THEME_DEVICE_DEFAULT_LIGHT` 主题弹浅色 AlertDialog（当前/最新版本、更新说明、立即下载 / 稍后）；宿主 `lulu_host_update` 的 `shown_<远端tag>_<本地版本>` 做跨进程同版本只提示一次。已是最新版完全静默。
@@ -49,22 +50,22 @@ samples/                              17.06 实机抓包裁剪样本（用于单
 
 ```bash
 export SIGN_KEY_PASS='<你的 keystore 口令>'
-bash work/build_ui_local.sh 2.0.9
+bash work/build_ui_local.sh 2.0.10
 python work/test_local_assets.py
 ```
 
-当前基线：**86 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 203,128 B（038 头校验）。
+当前基线：**87 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 207,580 B（038 头校验）。
 
 ## 清单与开关
 
 - 资源清单：`/sdcard/Android/data/com.autonavi.minimap/files/local_assets.json`（优先），否则从模块 APK 释放内置清单。
 - 首页开关：`/sdcard/Android/data/com.autonavi.minimap/files/entry_switches.json`（`kill_saojie`、`kill_explore`），依次回退 `/sdcard/Download/.amap_skin_entry_switches.json`、`/sdcard/.amap_skin_entry_switches.json`、XSharedPreferences、模块 SP。
 - 语音 pin：`/data/user/0/com.autonavi.minimap/files/.amap_skin_voice_pin.json`。
-- 帧率：`assets/local_assets.json` 的 `frame_rate`（`enabled` / `target_fps` / `min_fps` / `nav_only` / `touch_keep` / `force_render`），叠加 UI 开关 `frame_rate_unlock`（默认开，可一键回退）；`LULU_NO_FRAME_RATE=1` 构建不带该段的回退包。
+- 帧率：`assets/local_assets.json` 的 `frame_rate`（`enabled` / `target_fps` / `min_fps` / `nav_only` / `touch_keep` / `force_render` / `egl_guard`），叠加 UI 开关 `frame_rate_unlock` 与 `fps_egl_guard`（均默认开，可分别关闭）；`LULU_NO_FRAME_RATE=1` 构建不带该段的回退包。
 
 ## 诊断日志
 
-`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60`、`pulse started touch=true force=true target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
+`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60 ... egl=true`、`pulse started touch=true force=true target=60`、`EGL_GUARD installed hooks=3/3`、`EGL_ADVISE engine=.. -> 60`、`EGL_DROP_BLOCK OnEGLAutoDropFrame`、`EGL_PACER target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
 
 ## 边界说明
 
