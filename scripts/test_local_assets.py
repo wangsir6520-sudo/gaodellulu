@@ -26,8 +26,8 @@ ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
 TRIAL = os.environ.get('LULU_TEST_APK')
-EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.7')
-EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14}[EXPECT_VERSION]
+EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.8')
+EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15}[EXPECT_VERSION]
 APK = TRIAL or 'D:/Users/Desktop/高德噜噜%s_增强版.apk' % EXPECT_VERSION
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
@@ -108,7 +108,7 @@ def main():
     check('A6 apksigner v2 + v3 verifies',
           rc == 0 and 'v2 scheme (APK Signature Scheme v2): true' in out
           and 'v3 scheme (APK Signature Scheme v3): true' in out)
-    # Official 2.0.7 builds ship the frame_rate section; only a fallback
+    # Official 2.0.8 builds ship the frame_rate section; only a fallback
     # build made with LULU_NO_FRAME_RATE=1 strips it from the bundled manifest.
     work_obj = json.loads(open(MANIFEST, 'r', encoding='utf-8').read())
     if os.environ.get('LULU_NO_FRAME_RATE', '0') == '1':
@@ -523,7 +523,7 @@ def main():
           and 'isHomeFront' in ec_smali
           and 'MapHomePageContentView' in ec_smali)
 
-    if True:  # boot-time update check is part of the official 2.0.7 baseline
+    if True:  # boot-time update check is part of the official 2.0.8 baseline
         ui_smali = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook',
                                     'LuluUi.smali'), 'r', encoding='utf-8').read()
         check('H15 boot update check compiled into LuluUi',

@@ -38,10 +38,10 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 WORK = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BUNDLE = os.path.join(WORK, "github_bundle")
-DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.7.zip"
-DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.7_增强版.apk"
+DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.8.zip"
+DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.8_增强版.apk"
 DEFAULT_REPO = "gaodellulu"
-DEFAULT_TAG = "v2.0.7"
+DEFAULT_TAG = "v2.0.8"
 
 
 class GitHubError(RuntimeError):
@@ -172,7 +172,7 @@ def commit_files(c, repo_name, branch, files, version):
         {"tree": tree_items},
     )
     commit_payload = {
-        "message": "Release %s: 导航态帧率解锁、语音/车标保持、开屏检测更新、浅色弹窗与 LSPosed 设置入口修复" % version,
+        "message": "Release %s: 冷启动语音不重设、导航 60fps 帧率解锁与版本号升级" % version,
         "tree": tree["sha"],
     }
     if parent_sha:
@@ -289,31 +289,26 @@ def main():
     print("[auth] " + c.owner)
 
     version = args.tag.lstrip("v")
-    description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：导航态帧率解锁、语音/车标保持、"
+    description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：冷启动不重设语音、导航 60fps 帧率解锁、"
                    "周同学权益解锁、首页入口清理、开屏检测更新与 GitHub 更新联动") % version
     repo = ensure_repo(c, args.repo, description)
     branch = args.branch or repo.get("default_branch", "main")
     commit_files(c, args.repo, branch, files, version)
     release_body = (
         "## 高德噜噜 %s 增强版\n\n"
-        "- 修复冷启动每次打开都重设一遍语音：`VoiceIpEngine.init` 已是 pin 直接放行（`VOICE_INIT_PIN_NATURAL`），"
-        "缓存仍是默认 123 但 pin 已生效时把 init JSON 改写成 pin id + 版本（`VOICE_INIT_PIN`），并定时把宿主 "
-        "`NaviTtsUsingVoiceJsonData` 缓存对齐 pin（`VOICE_CACHE_PIN`）；`applyPinnedVoice` 在这些情况下跳过 "
-        "`downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`）。\n"
-        "- 修复导航掉帧：`FrameRateUnlock` 扩到 29 条 hook（`GLMapEngine` 公开 setter + 6 个 native "
-        "`nativeSet*Fps`、`AMapController`、`VMapSceneWrapper`、`MapViewImpl/NewMapViewImpl#setNormalRenderFps`、"
-        "AJX、`Surface#setFrameRate`），`min_fps` 抬到 60；导航态后台线程 300ms `resetRenderTimeInTouch` "
-        "+ 16ms `requestMapRender/requestRender` 保帧。实测导航静止 12 fps → 60 fps，滑动期间稳定 60 fps；"
-        "非导航态自动停止，设置页「导航帧率解锁」开关可一键回退。\n"
-        "- 修复导航开始时语音回退小高老师：自动查询默认语音不再清空语音 pin，"
-        "并重定向为已选周同学语音（`VOICE_INFO_REDIRECT` / `VOICE_KEEP_PIN_AUTO123`）。\n"
-        "- 修复导航车标回退默认/胖虎：`using/simple` 的 `resourceType=6` 条目按模块状态 "
-        "`active.logo` 对齐 `carlogoInfo` / `detail`（`USING_SIMPLE_CARLOGO`）。\n"
-        "- 首页扫街榜、扫街榜位天气卡、问问 AI 与「探索」tab 清理防复发；首页子树门控，不影响其他 AJX 页面。\n"
-        "- 新增高德开屏静默检测更新：冷启动首帧触发、5 分钟节流、独立线程查询 GitHub Releases；仅有新版本时弹浅色提示框（立即下载 / 稍后），同版本只提示一次，已是最新完全静默。\n"
-        "- 修复隐藏桌面图标后 LSPosed 管理器打不开设置页：`SettingsActivity` 声明标准 `de.robv.android.xposed.category.MODULE_SETTINGS` 入口，与 `LauncherAlias` 解耦；同时修正 `INTERNET` 权限声明的命名空间，设置页检查更新联网恢复正常。\n"
-        "- 延续 2.0.6：公益免费声明、GitHub Releases 更新联动、酷安主页、开屏加固；"
-        "周同学语音/皮肤/车标本地权益与领航员冷启动持久化。\n"
+        "- 版本号升级至 2.0.8（versionCode 15），2.0.7 用户可在高德开屏检测或设置页「检查更新」收到新版本提示。\n"
+        "- 冷启动不再每次重设语音：`VoiceIpEngine.init` 的 `current_voice_ipId` 已是 pin 时直接放行"
+        "（`VOICE_INIT_PIN_NATURAL`）；宿主缓存仍为 123 但 pin 已生效时改写 init JSON 为 pin id + 版本"
+        "（`VOICE_INIT_PIN`），并定时把 `NaviTtsUsingVoiceJsonData` 缓存对齐 pin（`VOICE_CACHE_PIN`）；"
+        "`applyPinnedVoice` 此时跳过 `downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`）。实测连续 4 次冷启动 0 次重放。\n"
+        "- 导航掉帧修复：`FrameRateUnlock` 29 条 hook（`GLMapEngine` 公开 setter + 6 个 native `nativeSet*Fps`、"
+        "`AMapController`、`VMapSceneWrapper`、`MapViewImpl/NewMapViewImpl#setNormalRenderFps`、AJX、"
+        "`Surface#setFrameRate`），`min_fps` 60；导航态后台线程 300ms `resetRenderTimeInTouch` + 16ms "
+        "`requestMapRender/requestRender` 保帧。实测导航静止 12.4 → 60.6 fps、拖动地图 ~60 fps；非导航态自动停止，"
+        "设置页「导航帧率解锁」开关可一键回退。\n"
+        "- 导航开始时语音不回退小高老师（`VOICE_INFO_REDIRECT` / `VOICE_KEEP_PIN_AUTO123`）；导航车标按 `active.logo` 对齐"
+        "（`USING_SIMPLE_CARLOGO`）；首页扫街榜 / 天气卡 / 探索 tab 清理防复发；周同学语音、皮肤、车标与领航员保持。\n"
+        "- 高德开屏静默检查更新与设置页 GitHub 更新联动；公益免费声明、酷安主页、开屏加固、LSPosed 设置入口保持。\n"
         "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`。\n"
         "- 回归基线：85 PASS / 0 FAIL。\n\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
