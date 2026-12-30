@@ -26,9 +26,9 @@ ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
 TRIAL = os.environ.get('LULU_TEST_APK')
-EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.10')
+EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.11')
 EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15,
-               '2.0.9': 16, '2.0.10': 17}[EXPECT_VERSION]
+               '2.0.9': 16, '2.0.10': 17, '2.0.11': 18}[EXPECT_VERSION]
 APK = TRIAL or 'D:/Users/Desktop/高德噜噜%s_增强版.apk' % EXPECT_VERSION
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
@@ -153,6 +153,8 @@ def main():
     expect_added.add('com/dsh/amapskinhook/LuluUi$17$1.smali')
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(26, 28)}
     expect_added.add('com/dsh/amapskinhook/LuluUi$20$1.smali')
+    expect_added |= {'com/dsh/amapskinhook/EntryCleaner$SplashAlimamaHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$PromoHook.smali'}
     # FrameRateUnlock is compiled into both builds; only the trial manifest
     # carries the frame_rate section that enables it.
     expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',
@@ -366,6 +368,23 @@ def main():
               and 'getBoolean("fps_egl_guard", true)' in ui_src
               and '借鉴' not in ui_src)
 
+    ec_src = open(os.path.join(fdir, 'EntryCleaner.smali'), 'r', encoding='utf-8').read()
+    ec_ui_src = open(os.path.join(ROOT, 'work', 'java_src', 'com', 'dsh',
+                                  'amapskinhook', 'LuluUi.java'), 'r', encoding='utf-8').read()
+    check('P1 three independent promo switches wired in EntryCleaner + LuluUi (default on)',
+          all(k in ec_src for k in ('kill_splash_alimama', 'kill_promo_cards',
+                                    'kill_tools_grid', 'AlimamaRequestHolder',
+                                    'sendSplashScreen', 'BaseSearchBar',
+                                    'setHotWordTxt', 'requestPreSetWord',
+                                    'toolsRecommend', 'tool_box_item',
+                                    'SPLASH_ALIMAMA', 'PROMO_CARDS', 'TOOLS_GRID'))
+          and all(k in ec_ui_src for k in ('"kill_splash_alimama", "1"',
+                                           '"kill_promo_cards", "1"',
+                                           '"kill_tools_grid", "1"',
+                                           'getBoolean("kill_splash_alimama", true)',
+                                           'getBoolean("kill_promo_cards", true)',
+                                           'getBoolean("kill_tools_grid", true)'))
+          and 'optBoolean' not in ec_src)
     sa = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'SettingsActivity.smali'),
               'r', encoding='utf-8').read()
     check('F2 SettingsActivity delegates to LuluUi.install / handleBack',

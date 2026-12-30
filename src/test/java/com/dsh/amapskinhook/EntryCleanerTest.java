@@ -16,6 +16,9 @@ public final class EntryCleanerTest {
     public static void main(String[] args) throws Exception {
         ok(EntryCleaner.killSaojie(), "kill_saojie defaults to true");
         ok(EntryCleaner.killExplore(), "kill_explore defaults to true");
+        ok(EntryCleaner.killSplashAlimama(), "kill_splash_alimama defaults to true (same as kill_splash)");
+        ok(EntryCleaner.killPromoCards(), "kill_promo_cards defaults to true (same as kill_splash)");
+        ok(EntryCleaner.killToolsGrid(), "kill_tools_grid defaults to true (same as kill_splash)");
 
         String spXml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>"
                 + "<map><boolean name=\"kill_saojie\" value=\"false\" />"
@@ -74,6 +77,57 @@ public final class EntryCleanerTest {
 
         String clean = "{\"data\":{\"skuInfo\":{\"price\":2500},\"expData\":{\"isPaid\":true}}}";
         ok(EntryCleaner.patch(clean) == null, "non-entry body unchanged");
+
+        // ---- kill_promo_cards: taxi promo cards dropped from cardList only ----
+        String promo = "{\"data\":{\"cardList\":["
+                + "{\"cardName\":\"taxi_card\",\"bizData\":{}},"
+                + "{\"cardName\":\"MainMapCruiseVCard\",\"bizData\":{}},"
+                + "{\"dataKey\":\"taxiqs_market\",\"bizName\":\"TaxiQsMarket\"},"
+                + "{\"name\":\"\u6253\u8f66\u5238\",\"dataType\":\"promo\",\"bizData\":{}},"
+                + "{\"name\":\"\u9ad8\u5fb7\u987a\u98ce\u8f66\",\"id\":555}"
+                + "]}}";
+        String promoOut = EntryCleaner.patch(promo);
+        ok(promoOut != null, "taxi promo cards pruned");
+        JSONArray promoCards = new JSONObject(promoOut).getJSONObject("data")
+                .getJSONArray("cardList");
+        ok(promoCards.length() == 2, "only taxi cards removed (len=" + promoCards.length() + ")");
+        ok("MainMapCruiseVCard".equals(promoCards.getJSONObject(0).getString("cardName")),
+                "non-taxi card preserved");
+        ok("\u9ad8\u5fb7\u987a\u98ce\u8f66".equals(promoCards.getJSONObject(1).getString("name")),
+                "non-card item with name containing taxi-adjacent text preserved");
+        ok(EntryCleaner.patch(promoOut) == null, "promo pruning is idempotent");
+
+        // A taxi-looking object outside cardList/mapBizList must never be removed.
+        String elsewhere = "{\"data\":{\"otherList\":[{\"cardName\":\"taxi_card\"}]}}";
+        ok(EntryCleaner.patch(elsewhere) == null,
+                "taxi card outside cardList/mapBizList untouched");
+
+        // ---- kill_tools_grid: only toolsRecommend lists are pruned ----
+        String grid = "{\"data\":{\"toolsRecommend\":{\"data\":{\"default\":["
+                + "{\"name\":\"\u9a7e\u8f66\",\"id\":102},"
+                + "{\"name\":\"\u66f4\u591a\u5de5\u5177\",\"id\":999},"
+                + "{\"name\":\"\u9ad8\u5fb7\u626b\u8857\",\"id\":483,\"schema\":\"amapuri://x\"},"
+                + "{\"name\":\"\u79d2\u9001\",\"id\":470},"
+                + "{\"name\":\"\u8ba2\u9152\u5e97\",\"id\":110},"
+                + "{\"name\":\"\u9ad8\u5fb7\u51fa\u884c\u8282\",\"id\":541},"
+                + "{\"name\":\"\u987a\u98ce\u8f66\",\"id\":502},"
+                + "{\"name\":\"\u516c\u4ea4\u5730\u94c1\",\"id\":103}"
+                + "]}},\"other\":[{\"name\":\"\u8ba2\u9152\u5e97\",\"id\":110}]}}";
+        String gridOut = EntryCleaner.patch(grid);
+        ok(gridOut != null, "home tool grid pruned");
+        JSONArray gridTools = new JSONObject(gridOut).getJSONObject("data")
+                .getJSONObject("toolsRecommend").getJSONObject("data").getJSONArray("default");
+        ok(gridTools.length() == 3, "4 promo tools removed, 3 core kept (len=" + gridTools.length() + ")");
+        String keptName = gridTools.toString();
+        ok(keptName.contains("\u9a7e\u8f66") && keptName.contains("\u987a\u98ce\u8f66")
+                && keptName.contains("\u516c\u4ea4\u5730\u94c1"), "core tools kept");
+        ok(!keptName.contains("\u66f4\u591a\u5de5\u5177") && !keptName.contains("\u79d2\u9001")
+                && !keptName.contains("\u8ba2\u9152\u5e97") && !keptName.contains("\u51fa\u884c\u8282"),
+                "promo tools removed");
+        JSONArray otherList = new JSONObject(gridOut).getJSONObject("data").getJSONArray("other");
+        ok(otherList.length() == 1 && "\u8ba2\u9152\u5e97".equals(otherList.getJSONObject(0).getString("name")),
+                "tools outside toolsRecommend untouched");
+        ok(EntryCleaner.patch(gridOut) == null, "tool grid pruning is idempotent");
 
         ok(EntryCleaner.isWeatherTempText("3°"), "home weather temp label 3° recognized");
         ok(EntryCleaner.isWeatherTempText("11°"), "two-digit weather temp label recognized");

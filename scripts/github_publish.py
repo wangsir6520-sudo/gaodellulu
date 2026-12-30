@@ -38,10 +38,10 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 WORK = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BUNDLE = os.path.join(WORK, "github_bundle")
-DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.10.zip"
-DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.10_增强版.apk"
+DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.11.zip"
+DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.11_增强版.apk"
 DEFAULT_REPO = "gaodellulu"
-DEFAULT_TAG = "v2.0.10"
+DEFAULT_TAG = "v2.0.11"
 
 
 class GitHubError(RuntimeError):
@@ -296,7 +296,11 @@ def main():
     commit_files(c, args.repo, branch, files, version)
     release_body = (
         "## 高德噜噜 %s 增强版\n\n"
-        "- 版本号升级至 2.0.10（versionCode 17），2.0.9 及更早版本用户可在高德开屏检测或设置页「检查更新」收到新版本提示。\n"
+        "- 版本号升级至 2.0.11（versionCode 18），2.0.10 及更早版本用户可在高德开屏检测或设置页「检查更新」收到新版本提示。\n"
+        "- 新增三个独立开关（默认均与开屏开关一致为开，可在设置页分别关闭）："
+        "`kill_splash_alimama` 拦截阿里妈妈开屏（`AlimamaRequestHolder#sendSplashScreen` + `ModuleRequest.fetch` 兜底）；"
+        "`kill_promo_cards` 把搜索热词替换为默认提示并阻断预置词请求、移除 `cardList` / `mapBizList` 中的打车推广卡；"
+        "`kill_tools_grid` 精简首页工具网格（更多工具 / 高德扫街 / 秒送 / 订酒店 / 高德出行节），保留驾车、公交、顺风车等入口（JSON `toolsRecommend` + 视图 `tool_box_item` 双通道）。\n"
         "- 正式融合「帧率 EGL 守护」（设置页独立开关 `fps_egl_guard`，默认开，可单独关闭；清单 `frame_rate.egl_guard`）："
         "导航态 `GLMapEngine#getAdviseFPS` 返回目标帧率、`OnEGLAutoDropFrame` 拦截宿主自动掉帧、`OnEGLRenderFrame` 在非主线程按 1/60s 周期节流；"
         "按精确参数签名过滤，与既有「导航帧率解锁」（29 条 hook + 保帧线程）叠加，非导航或开关关闭时不生效。\n"
@@ -315,8 +319,8 @@ def main():
         "`private_car` 接口并吞掉 AJX `onSuccess` 回调；`AdBlock.hitUrl` 现对包含 `private_car` 的 URL 直接放行，"
         "首页顺风车入口的乘客/车主/车主服务/车主奖励四个标签与「立即成为车主」页均可正常加载。\n"
         "- 高德开屏静默检查更新与设置页 GitHub 更新联动；公益免费声明、酷安主页、开屏加固、LSPosed 设置入口保持。\n"
-        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（207,580 B，038 头校验）。\n"
-        "- 回归基线：87 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks：EGL 守护默认开、清单可关、精确签名、非导航不生效）。\n\n"
+        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（216,184 B，038 头校验）。\n"
+        "- 回归基线：88 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks、`EntryCleanerTest` 38 checks：三开关默认开、打车卡/工具网格限定容器清理、非目标数据不动）。\n\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (version, version, repo["html_url"] + "/blob/" + branch + "/README.md")
     rel = ensure_release(

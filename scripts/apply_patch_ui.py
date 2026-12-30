@@ -21,7 +21,7 @@ import os
 ROOT = os.path.dirname(os.path.abspath(__file__))
 S2 = os.path.join(ROOT, 'smali2_ui', 'com', 'dsh', 'amapskinhook')
 
-TARGET_VERSION = os.environ.get('LULU_VERSION', '2.0.10')
+TARGET_VERSION = os.environ.get('LULU_VERSION', '2.0.11')
 
 
 def patch(path, old, new, label, count=1):

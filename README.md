@@ -1,6 +1,6 @@
-# 高德噜噜 LSPosed 模块（2.0.10 / versionCode 17）
+# 高德噜噜 LSPosed 模块（2.0.11 / versionCode 18）
 
-面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.10 在 2.0.9 基础上正式融合「帧率 EGL 守护」（独立开关 `fps_egl_guard`，默认开，可单独关闭），并升级版本号（versionCode 17）让 2.0.9 及更早版本用户可在应用内收到更新。2.0.9 起已包含：冷启动语音不重设、导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）与顺风车车主页正常加载。
+面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.11 新增三个独立开关（`kill_splash_alimama` / `kill_promo_cards` / `kill_tools_grid`，默认均与开屏开关 `kill_splash` 一致为开）：阿里妈妈开屏拦截、搜索热词与打车推广卡清理、首页工具网格精简，并升级版本号（versionCode 18）。2.0.10 起正式融合「帧率 EGL 守护」（`fps_egl_guard`，默认开）；2.0.9 起已包含：冷启动语音不重设、导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）与顺风车车主页正常加载。
 
 ## 功能
 
@@ -8,6 +8,7 @@
 - **商店权益**（`ShopOwned`）：挂 `AmapSkinHook.rewriteResponses` 的 AFTER 链，清单 `shop_owned` 驱动，仅改 AJX 输出；`dump` 默认关闭。
 - **原生响应与语音持久化**（`NativeStore`）：挂宿主 `AosResponse.getResponseBodyString` / `getResponseBodyData` AFTER；`shop_native` 驱动；`VoicePin` 持久化已选语音，防止启动回退默认语音；改写 `using/simple`、`ditigal/using/get`、`personalizedNav.ownedList` 及 `SharedPreferences` 中的 `mineSceneCard` / `KEY_DIGITAL_AVATAR_DATA`，使冷启动后「我的 → 我的语音包（领航员）」稳定显示周同学领航员；对周同学会场 `digital/set`（code 95）与 `vassets/use`（code "100000"）拒绝响应做**窗口门控**本地放行。**冷启动不重复设语音**：`VoiceIpEngine.init` BEFORE 读 `current_voice_ipId`，已是 pin 直接放行（`VOICE_INIT_PIN_NATURAL`）；若宿主缓存仍是 123 但 pin 已 `applied`，把 init JSON 改写成 pin id + 版本（`VOICE_INIT_PIN`）；启动后 1.5/4.5/9s 通过 `getVoice(TYPE_ID, pinId)` → `VoiceSquareSpUtil.m(voice)` 对齐宿主 `NaviTtsUsingVoiceJsonData` 缓存（`VOICE_CACHE_PIN`）；`applyPinnedVoice` 在 init 已是 pin（自然或改写）时跳过 `downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`），不再每次打开都「设置一遍语音」。
 - **首页入口清理**（`EntryCleaner`）：隐藏扫街榜卡片、启动模板占位块与「探索」tab；所有视图层清理均限定在首页子树（`MapHomePageContentView` / `NewQuickServiceView` / `QSScrollContainerV2`），不影响「我的」、皮肤详情、商品评价、商城等其他 AJX 页面；只收缩 `AjxList2` 自身高度与裁剪白色底板，保持原生抽屉滑动。
+- **三个推广位独立开关**（`EntryCleaner`，默认均与开屏开关 `kill_splash` 一致为开）：① `kill_splash_alimama`：hook `com.autonavi.minimap.alimama.AlimamaRequestHolder#sendSplashScreen` 阻断阿里妈妈开屏请求（`SPLASH_ALIMAMA`），并在 `ModuleRequest.fetch` 兜底拦截 `alimama/splash_screen`；② `kill_promo_cards`：hook `BaseSearchBar#setHotWordTxt` / `setPreWordTextView` 把运营热词替换为默认提示「查找地点、公交、地铁」并隐藏热词小图标，`requestPreSetWord` 阻断预置词请求；JSON 层移除 `cardList` / `mapBizList` 内卡片字段（`cardName` / `bizName` / `dataKey` / `dataType` / `name` 等）命中 `taxi` 或「打车 / 出租车」的推广卡；③ `kill_tools_grid`：JSON 层仅清理 `toolsRecommend` 下名称命中「更多工具 / 更多 / 扫街 / 秒送 / 订酒店 / 高德出行节」且带 `id/schema/red_dot_key/icon` 的工具项，视图层兜底隐藏资源名含 `tool_box_item` 且文本命中名单的格子；保留驾车、公交、顺风车等刚需入口。三个开关缺省时取 `entry_switches.json` 中 `kill_splash` 的当前值（默认开），可在设置页单独关闭。
 - **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
 - **导航态帧率解锁**（`FrameRateUnlock`）：清单 `frame_rate` 段 + 设置页「导航帧率解锁」开关双门控；仅导航态按方法参数索引钳制引擎 fps，共 29 条 hook：`GLMapEngine` 6 个公开 setter + 6 个 `private static native nativeSet*Fps`、`AMapController` 5 条、`VMapSceneWrapper` 5 条（含 native）、`MapViewImpl` / `NewMapViewImpl#setNormalRenderFps`、AJX `ModuleMap` / `ModuleAmapCanvas`、`Surface#setFrameRate`；`setFpsControllerEnable` / timer 强制关闭、`setInUserAction` 强制 true；每 2s 通过 `AMapController.getInstance() → getGLMapEngine() → getEngineIDs(0..3)` 复刷并把 `min_fps` 抬到 60。导航态后台线程 `AmapFpsPulse`：300ms `resetRenderTimeInTouch`（每 4 次补 `resetRenderTime`）+ 16ms `requestMapRender` / `requestRender` 持续施压保帧；退出导航、关闭开关或非导航态自动停止，不触碰其他页面。实测导航静止 12 fps → 60 fps、滑动期间稳定 60 fps（`dumpsys SurfaceFlinger --latency`）。
 - **帧率 EGL 守护**（`FrameRateUnlock` 内置，默认开）：`GLMapEngine` 三个 EGL 通道——`getAdviseFPS(int)` 在导航态返回目标帧率、`OnEGLAutoDropFrame(int,int,boolean)` 吞掉自动掉帧、`OnEGLRenderFrame(int,int)` 仅在非主线程按 `1e9 / target_fps` 周期 `LockSupport.parkNanos` 节流；按精确参数签名匹配（`int` / `int,int,boolean` / `int,int`），与既有 29 条帧率 hook 叠加生效。门控：`frame_rate.egl_guard`（默认 true）+ 设置页独立开关 `fps_egl_guard`（默认开）+ 导航态；任一关闭即全部惰性返回。`hookMethod` 在部分 LSPosed 版本不可用，故统一用 `hookAllMethods` + 精确签名过滤，安装日志 `EGL_GUARD installed hooks=3/3`。
@@ -50,22 +51,23 @@ samples/                              17.06 实机抓包裁剪样本（用于单
 
 ```bash
 export SIGN_KEY_PASS='<你的 keystore 口令>'
-bash work/build_ui_local.sh 2.0.10
+bash work/build_ui_local.sh 2.0.11
 python work/test_local_assets.py
 ```
 
-当前基线：**87 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 207,580 B（038 头校验）。
+当前基线：**88 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 216,184 B（038 头校验）。
 
 ## 清单与开关
 
 - 资源清单：`/sdcard/Android/data/com.autonavi.minimap/files/local_assets.json`（优先），否则从模块 APK 释放内置清单。
 - 首页开关：`/sdcard/Android/data/com.autonavi.minimap/files/entry_switches.json`（`kill_saojie`、`kill_explore`），依次回退 `/sdcard/Download/.amap_skin_entry_switches.json`、`/sdcard/.amap_skin_entry_switches.json`、XSharedPreferences、模块 SP。
 - 语音 pin：`/data/user/0/com.autonavi.minimap/files/.amap_skin_voice_pin.json`。
+- 推广位开关：`entry_switches.json` 的 `kill_splash_alimama` / `kill_promo_cards` / `kill_tools_grid`（缺省跟随 `kill_splash`，默认 true），首页工具网格 `kill_tools_grid` 亦受其独立控制。
 - 帧率：`assets/local_assets.json` 的 `frame_rate`（`enabled` / `target_fps` / `min_fps` / `nav_only` / `touch_keep` / `force_render` / `egl_guard`），叠加 UI 开关 `frame_rate_unlock` 与 `fps_egl_guard`（均默认开，可分别关闭）；`LULU_NO_FRAME_RATE=1` 构建不带该段的回退包。
 
 ## 诊断日志
 
-`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=..`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60 ... egl=true`、`pulse started touch=true force=true target=60`、`EGL_GUARD installed hooks=3/3`、`EGL_ADVISE engine=.. -> 60`、`EGL_DROP_BLOCK OnEGLAutoDropFrame`、`EGL_PACER target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
+`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=.. alimama=.. promo=.. tools=..`、`SPLASH_ALIMAMA hook installed` / `SPLASH_ALIMAMA blocked sendSplashScreen` / `SPLASH_ALIMAMA fetch blocked`、`PROMO_CARDS hotword hooks=3/3` / `PROMO_CARDS blocked requestPreSetWord` / `PROMO_CARDS pruned`、`TOOLS_GRID hidden label=..` / `TOOLS_GRID restored`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60 ... egl=true`、`pulse started touch=true force=true target=60`、`EGL_GUARD installed hooks=3/3`、`EGL_ADVISE engine=.. -> 60`、`EGL_DROP_BLOCK OnEGLAutoDropFrame`、`EGL_PACER target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
 
 ## 边界说明
 

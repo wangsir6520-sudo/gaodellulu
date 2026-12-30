@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Rewrite binary AndroidManifest.xml: versionName 2.0 -> 2.0.10, versionCode 7 -> 17,
+"""Rewrite binary AndroidManifest.xml: versionName 2.0 -> 2.0.11, versionCode 7 -> 18,
 and ensure android.permission.INTERNET is declared (needed for GitHub update checks).
 
 Operates on the AXML string pool and inserts a uses-permission element when
@@ -14,11 +14,11 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'orig', 'app.apk')
 OUT = os.path.join(ROOT, 'version', 'AndroidManifest.xml')
 OLD_NAME = '2.0'
-NEW_NAME = sys.argv[1] if len(sys.argv) > 1 else '2.0.10'
+NEW_NAME = sys.argv[1] if len(sys.argv) > 1 else '2.0.11'
 OLD_CODE = 7
 NEW_CODE = {'2.0.1': 8, '2.0.2': 9, '2.0.3': 10, '2.0.4': 11,
             '2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15,
-            '2.0.9': 16, '2.0.10': 17}[NEW_NAME]
+            '2.0.9': 16, '2.0.10': 17, '2.0.11': 18}[NEW_NAME]
 INTERNET = 'android.permission.INTERNET'
 MODULE_SETTINGS = 'de.robv.android.xposed.category.MODULE_SETTINGS'
 ANDROID_NS = 'http://schemas.android.com/apk/res/android'

@@ -51,6 +51,15 @@ public final class EntryCleaner {
             "com.autonavi.minimap.ajx3.modules.net.ModuleRequest";
     private static boolean sKillSaojie = true;
     private static boolean sKillExplore = true;
+    private static boolean sKillSplashAlimama = true;
+    private static boolean sKillPromoCards = true;
+    private static boolean sKillToolsGrid = true;
+    private static final String DEFAULT_SEARCH_HINT = "查找地点、公交、地铁";
+    private static int sAlimamaLog;
+    private static int sPromoLog;
+    private static int sToolsHiddenLog;
+    private static final List<WeakReference<View>> sToolsHidden =
+            new ArrayList<WeakReference<View>>();
     private static boolean sLoaded;
     private static boolean sInstalled;
     private static long sLastRefresh;
@@ -120,6 +129,14 @@ public final class EntryCleaner {
                         }
                         JSONObject opt = new JSONObject(options);
                         String url = opt.optString("url", "");
+                        if (url.indexOf("alimama/splash_screen") >= 0 && killSplashAlimama()) {
+                            p.setResult(null);
+                            if (sAlimamaLog < 8) {
+                                sAlimamaLog++;
+                                note("SPLASH_ALIMAMA fetch blocked");
+                            }
+                            return;
+                        }
                         if (url.indexOf("vassets/using/simple") >= 0
                                 && options.indexOf("queryScene") >= 0
                                 && options.indexOf("navigation") >= 0) {
@@ -256,13 +273,16 @@ public final class EntryCleaner {
             // Main Activity may not be loaded yet; ActivityThread fallback covers it.
         }
         installSplashHardening(cl);
+        installPromoHooks(cl);
         installNaviStateHooks(cl);
         if (any) {
             sInstalled = true;
             sLastRefresh = 0;
             postDecorSync(200);
             note("ENTRY_CLEANER installed saojie=" + killSaojie()
-                    + " explore=" + killExplore() + " splashHard=true naviOpt=true");
+                    + " explore=" + killExplore() + " splashHard=true naviOpt=true"
+                    + " alimama=" + killSplashAlimama() + " promo=" + killPromoCards()
+                    + " tools=" + killToolsGrid());
         }
     }
 
@@ -420,7 +440,37 @@ public final class EntryCleaner {
         hookSplashMethods(cl, "com.autonavi.minimap.splashscreen.ajx.NativesModuleSplashScreen",
                 voidBlock, "setSplashTransitionListener", "setSplashTransitionReady",
                 "notifyLinkageMsgRenderComplete");
+        try {
+            Class<?> ah = XposedHelpers.findClass(
+                    "com.autonavi.minimap.alimama.AlimamaRequestHolder", cl);
+            XposedBridge.hookAllMethods(ah, "sendSplashScreen", new SplashAlimamaHook());
+            note("SPLASH_ALIMAMA hook installed");
+        } catch (Throwable t) {
+            note("SPLASH_ALIMAMA hook miss " + t);
+        }
         note("SPLASH_HARDEN installed");
+    }
+
+    /** Search hotword guard (kill_promo_cards): replace the preset hotword
+     *  with the default search hint and block the preset-word request. */
+    private static void installPromoHooks(ClassLoader cl) {
+        try {
+            Class<?> bar = XposedHelpers.findClass(
+                    "com.autonavi.bundle.amaphome.components.searchbar.BaseSearchBar", cl);
+            PromoHook promo = new PromoHook();
+            String[] methods = {"setHotWordTxt", "setPreWordTextView", "requestPreSetWord"};
+            int ok = 0;
+            for (int i = 0; i < methods.length; i++) {
+                try {
+                    XposedBridge.hookAllMethods(bar, methods[i], promo);
+                    ok++;
+                } catch (Throwable ignored) {
+                }
+            }
+            note("PROMO_CARDS hotword hooks=" + ok + "/" + methods.length);
+        } catch (Throwable t) {
+            note("PROMO_CARDS hotword hook miss " + t);
+        }
     }
 
     private static void hookSplashMethods(ClassLoader cl, String name,
@@ -489,13 +539,18 @@ public final class EntryCleaner {
                 File sw = new File(paths[i]);
                 if (!sw.exists()) continue;
                 String text = readText(sw);
+                boolean splash = readBool(text, "kill_splash", true);
                 sKillSaojie = readBool(text, "kill_saojie", true);
                 sKillExplore = readBool(text, "kill_explore", true);
+                sKillSplashAlimama = readBool(text, "kill_splash_alimama", splash);
+                sKillPromoCards = readBool(text, "kill_promo_cards", splash);
+                sKillToolsGrid = readBool(text, "kill_tools_grid", splash);
                 sLoaded = true;
                 if (sRefreshLogCount < 3) {
                     sRefreshLogCount++;
                     note("ENTRY_CLEANER SWITCH_FILE " + i + " saojie=" + sKillSaojie
-                            + " explore=" + sKillExplore);
+                            + " explore=" + sKillExplore + " alimama=" + sKillSplashAlimama
+                            + " promo=" + sKillPromoCards + " tools=" + sKillToolsGrid);
                 }
                 return;
             } catch (Throwable ignored) {
@@ -515,10 +570,18 @@ public final class EntryCleaner {
             xsp.getMethod("reload").invoke(inst);
             Object all = xsp.getMethod("getAll").invoke(inst);
             if (all instanceof Map && !((Map<?, ?>) all).isEmpty()) {
+                boolean splash = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_splash", true);
                 sKillSaojie = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
                         .invoke(inst, "kill_saojie", true);
                 sKillExplore = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
                         .invoke(inst, "kill_explore", true);
+                sKillSplashAlimama = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_splash_alimama", splash);
+                sKillPromoCards = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_promo_cards", splash);
+                sKillToolsGrid = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tools_grid", splash);
                 sLoaded = true;
                 return;
             }
@@ -530,8 +593,12 @@ public final class EntryCleaner {
                     + PREF + ".xml");
             if (!f.exists()) return;
             String xml = readText(f);
+            boolean splash = readBool(xml, "kill_splash", true);
             sKillSaojie = readBool(xml, "kill_saojie", true);
             sKillExplore = readBool(xml, "kill_explore", true);
+            sKillSplashAlimama = readBool(xml, "kill_splash_alimama", splash);
+            sKillPromoCards = readBool(xml, "kill_promo_cards", splash);
+            sKillToolsGrid = readBool(xml, "kill_tools_grid", splash);
             sLoaded = true;
         } catch (Throwable ignored) {
         }
@@ -584,11 +651,34 @@ public final class EntryCleaner {
         return sKillExplore;
     }
 
+    public static boolean killSplashAlimama() {
+        refresh();
+        return sKillSplashAlimama;
+    }
+
+    public static boolean killPromoCards() {
+        refresh();
+        return sKillPromoCards;
+    }
+
+    public static boolean killToolsGrid() {
+        refresh();
+        return sKillToolsGrid;
+    }
+
     /** Quick gate before JSON parsing. */
     private static boolean interesting(String s) {
-        return s.indexOf("扫街") >= 0 || s.indexOf("saojie") >= 0
+        if (s.indexOf("扫街") >= 0 || s.indexOf("saojie") >= 0
                 || s.indexOf("Saojie") >= 0 || s.indexOf("rankLanding") >= 0
-                || s.indexOf("探索") >= 0 || s.indexOf("home_explore") >= 0;
+                || s.indexOf("探索") >= 0 || s.indexOf("home_explore") >= 0) {
+            return true;
+        }
+        if (sKillPromoCards && (s.indexOf("cardList") >= 0 || s.indexOf("mapBizList") >= 0)
+                && (s.indexOf("taxi") >= 0 || s.indexOf("Taxi") >= 0
+                || s.indexOf("打车") >= 0)) {
+            return true;
+        }
+        return sKillToolsGrid && s.indexOf("toolsRecommend") >= 0;
     }
 
     /** Returns a new body when changed, or null when unchanged. */
@@ -600,15 +690,21 @@ public final class EntryCleaner {
             if (c0 != '{' && c0 != '[') return null;
             boolean saojie = killSaojie();
             boolean explore = killExplore();
-            if (!saojie && !explore) return null;
+            boolean promo = killPromoCards();
+            boolean tools = killToolsGrid();
+            if (!saojie && !explore && !promo && !tools) return null;
             if (!interesting(body)) return null;
             Object root = (c0 == '[') ? new JSONArray(body) : new JSONObject(body);
-            int n = walk(root, saojie, explore);
+            int n = walk(root, saojie, explore, promo, tools);
             if (n == 0) return null;
             String out = root.toString();
             if (out.equals(body)) return null;
             if (saojie) sSaojieRemoved += n;
             if (sSaojieRemoved <= 12) note("ENTRY_CLEANER pruned n=" + n + " len=" + out.length());
+            if ((promo || tools) && sPromoLog < 12) {
+                sPromoLog++;
+                note("PROMO_CARDS pruned n=" + n + " promo=" + promo + " tools=" + tools);
+            }
             return out;
         } catch (Throwable t) {
             note("ENTRY_CLEANER_ERROR " + t);
@@ -616,7 +712,8 @@ public final class EntryCleaner {
         }
     }
 
-    private static int walk(Object o, boolean saojie, boolean explore) {
+    private static int walk(Object o, boolean saojie, boolean explore,
+                            boolean promo, boolean tools) {
         int n = 0;
         if (o instanceof JSONArray) {
             JSONArray a = (JSONArray) o;
@@ -627,7 +724,7 @@ public final class EntryCleaner {
                     n++;
                     continue;
                 }
-                n += walk(item, saojie, explore);
+                n += walk(item, saojie, explore, promo, tools);
             }
         } else if (o instanceof JSONObject) {
             JSONObject j = (JSONObject) o;
@@ -641,10 +738,89 @@ public final class EntryCleaner {
                     n++;
                     continue;
                 }
-                n += walk(v, saojie, explore);
+                if (promo && v instanceof JSONArray
+                        && ("cardList".equals(k) || "mapBizList".equals(k))) {
+                    n += pruneTaxiCards((JSONArray) v);
+                }
+                if (tools && "toolsRecommend".equals(k) && v instanceof JSONObject) {
+                    n += pruneToolsGrid(v);
+                }
+                n += walk(v, saojie, explore, promo, tools);
             }
         }
         return n;
+    }
+
+    /** Feed card list pruning (kill_promo_cards): drop taxi promo cards. */
+    private static int pruneTaxiCards(JSONArray a) {
+        int n = 0;
+        for (int i = a.length() - 1; i >= 0; i--) {
+            Object item = a.opt(i);
+            if (item instanceof JSONObject && isTaxiCard((JSONObject) item)) {
+                a.remove(i);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static final String[] CARD_NAME_KEYS = {
+        "cardName", "card_name", "bizName", "biz_name",
+        "dataKey", "data_key", "dataType", "data_type", "name", "cardClass"
+    };
+
+    private static boolean isTaxiCard(JSONObject j) {
+        boolean cardLike = j.has("cardName") || j.has("card_name")
+                || j.has("bizName") || j.has("biz_name")
+                || j.has("dataKey") || j.has("data_key")
+                || j.has("dataType") || j.has("data_type");
+        if (!cardLike) return false;
+        for (int i = 0; i < CARD_NAME_KEYS.length; i++) {
+            String v = j.optString(CARD_NAME_KEYS[i], "");
+            if (v.length() == 0) continue;
+            String low = v.toLowerCase(java.util.Locale.ROOT);
+            String norm = low.replace("_", "").replace("-", "").replace(" ", "");
+            if (norm.indexOf("taxi") >= 0) return true;
+            if (v.indexOf("打车") >= 0 || v.indexOf("出租车") >= 0) return true;
+        }
+        return false;
+    }
+
+    /** Home tool grid pruning (kill_tools_grid): only inside toolsRecommend. */
+    private static int pruneToolsGrid(Object o) {
+        int n = 0;
+        if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = a.length() - 1; i >= 0; i--) {
+                Object item = a.opt(i);
+                if (item instanceof JSONObject && isGridToolItem((JSONObject) item)) {
+                    a.remove(i);
+                    n++;
+                    continue;
+                }
+                n += pruneToolsGrid(item);
+            }
+        } else if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            Iterator<String> it = j.keys();
+            while (it.hasNext()) {
+                n += pruneToolsGrid(j.opt(it.next()));
+            }
+        }
+        return n;
+    }
+
+    private static boolean isGridToolItem(JSONObject j) {
+        String name = j.optString("name", "").trim();
+        if (name.length() == 0 || name.length() > 12) return false;
+        boolean target = name.indexOf("更多工具") >= 0 || "更多".equals(name)
+                || name.indexOf("扫街") >= 0
+                || name.indexOf("秒送") >= 0
+                || name.indexOf("订酒店") >= 0
+                || name.indexOf("高德出行节") >= 0;
+        if (!target) return false;
+        return j.has("id") || j.has("schema") || j.has("red_dot_key")
+                || j.has("icon") || j.has("iconUrl");
     }
 
     /** Home grid tool/card item for 高德扫街榜 (id=483, saojie_card, rankLanding). */
@@ -862,10 +1038,11 @@ public final class EntryCleaner {
 
     private static void syncSaojieDecor(Activity a) {
         try {
-            if (!killSaojie()) {
-                restoreSaojie();
-                return;
-            }
+            boolean saojie = killSaojie();
+            boolean tools = killToolsGrid();
+            if (!saojie) restoreSaojie();
+            if (!tools) restoreToolGrid();
+            if (!saojie && !tools) return;
             View decor = a.getWindow().getDecorView();
             View home = findHomeRoot(decor);
             // Everything mutated below is strictly inside the home subtree.
@@ -875,13 +1052,93 @@ public final class EntryCleaner {
             int w = decor.getWidth();
             int h = decor.getHeight();
             if (w <= 0 || h <= 0) return;
-            hideLottieWidget(home, home, w, h);
-            scanSaojieCards(home, home, w, h);
-            hideFeedPlaceholder(home);
-            collapseSaojieList();
+            if (saojie) {
+                hideLottieWidget(home, home, w, h);
+                scanSaojieCards(home, home, w, h);
+                hideFeedPlaceholder(home);
+                collapseSaojieList();
+            }
+            if (tools) scanToolGrid(home);
         } catch (Throwable t) {
             note("ENTRY_CLEANER_SAOJIE_ERROR " + t);
         }
+    }
+
+    /** View-side fallback for kill_tools_grid: hide only tool_box_item cells
+     *  whose label is in the target list (更多工具/扫街/秒送/订酒店/出行节). */
+    private static void scanToolGrid(View v) {
+        try {
+            if (v == null || isHiddenByUs(v)) return;
+            if (isToolBoxItem(v)) {
+                String label = collectText(v, 0);
+                if (isGridToolLabel(label)) {
+                    if (v.getVisibility() != View.GONE) {
+                        v.setVisibility(View.GONE);
+                        sToolsHidden.add(new WeakReference<View>(v));
+                        if (sToolsHiddenLog < 12) {
+                            sToolsHiddenLog++;
+                            note("TOOLS_GRID hidden label=" + label);
+                        }
+                        ViewParent p = v.getParent();
+                        if (p instanceof View) ((View) p).requestLayout();
+                    }
+                }
+                return;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    scanToolGrid(g.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isToolBoxItem(View v) {
+        try {
+            int id = v.getId();
+            if (id == View.NO_ID || v.getResources() == null) return false;
+            String n = v.getResources().getResourceEntryName(id);
+            return n != null && n.indexOf("tool_box_item") >= 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isGridToolLabel(String s) {
+        if (s == null || s.length() == 0) return false;
+        return s.indexOf("更多工具") >= 0 || "更多".equals(s)
+                || s.indexOf("扫街") >= 0 || s.indexOf("秒送") >= 0
+                || s.indexOf("订酒店") >= 0 || s.indexOf("高德出行节") >= 0;
+    }
+
+    private static String collectText(View v, int depth) {
+        StringBuilder sb = new StringBuilder();
+        collectTextInto(v, depth, sb);
+        return sb.toString().trim();
+    }
+
+    private static void collectTextInto(View v, int depth, StringBuilder sb) {
+        if (v == null || depth > 8 || sb.length() > 64) return;
+        CharSequence cs = viewText(v);
+        if (cs != null) sb.append(cs);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collectTextInto(g.getChildAt(i), depth + 1, sb);
+            }
+        }
+    }
+
+    private static void restoreToolGrid() {
+        if (sToolsHidden.isEmpty()) return;
+        for (int i = sToolsHidden.size() - 1; i >= 0; i--) {
+            View v = sToolsHidden.get(i).get();
+            if (v != null && v.getVisibility() == View.GONE) v.setVisibility(View.VISIBLE);
+        }
+        sToolsHidden.clear();
+        note("TOOLS_GRID restored");
     }
 
     /**
@@ -1376,6 +1633,82 @@ public final class EntryCleaner {
     private static void note(String msg) {
         try {
             XposedBridge.log("AmapSkinLab: " + msg);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Alimama splash channel: block sendSplashScreen while enabled. */
+    static final class SplashAlimamaHook extends XC_MethodHook {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) {
+            try {
+                if (!killSplashAlimama()) return;
+                if (p.method instanceof Method
+                        && ((Method) p.method).getReturnType() != Void.TYPE) {
+                    return;
+                }
+                p.setResult(null);
+                if (sAlimamaLog < 8) {
+                    sAlimamaLog++;
+                    note("SPLASH_ALIMAMA blocked sendSplashScreen");
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** Search bar hotword guard: replace hotword text with the default hint
+     *  and short-circuit requestPreSetWord while kill_promo_cards is on. */
+    static final class PromoHook extends XC_MethodHook {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) {
+            try {
+                if (!killPromoCards()) return;
+                if (!(p.method instanceof Method)) return;
+                Method m = (Method) p.method;
+                String name = m.getName();
+                if ("requestPreSetWord".equals(name)) {
+                    if (m.getReturnType() == Void.TYPE) p.setResult(null);
+                    if (sPromoLog < 8) {
+                        sPromoLog++;
+                        note("PROMO_CARDS blocked requestPreSetWord");
+                    }
+                    return;
+                }
+                if (p.args == null || p.args.length < 1 || !(p.args[0] instanceof String)) {
+                    return;
+                }
+                String s = (String) p.args[0];
+                if (s.length() > 0 && !DEFAULT_SEARCH_HINT.equals(s)) {
+                    p.args[0] = DEFAULT_SEARCH_HINT;
+                }
+                hideHotWordIcons(p.thisObject);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void hideHotWordIcons(Object bar) {
+        if (bar == null) return;
+        try {
+            Class<?> c = bar.getClass();
+            for (int i = 0; i < 6 && c != null && c != Object.class; i++, c = c.getSuperclass()) {
+                Field[] fs = c.getDeclaredFields();
+                for (int k = 0; k < fs.length; k++) {
+                    String n = fs[k].getName();
+                    if (!"mHotWordIconImg".equals(n) && !"mRightHotWordIconImg".equals(n)) {
+                        continue;
+                    }
+                    try {
+                        fs[k].setAccessible(true);
+                        Object o = fs[k].get(bar);
+                        if (o instanceof View && ((View) o).getVisibility() != View.GONE) {
+                            ((View) o).setVisibility(View.GONE);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
         } catch (Throwable ignored) {
         }
     }
