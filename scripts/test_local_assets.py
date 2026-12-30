@@ -163,8 +163,9 @@ def main():
     check('B1 ADDED exactly LocalAssets + LuluUi UI layer',
           set(added) == expect_added, added)
     check('B2 REMOVED nothing', removed == [], removed)
-    check('B3 CHANGED exactly Config/SettingsActivity/SkinModule',
-          changed == ['com/dsh/amapskinhook/Config.smali',
+    check('B3 CHANGED exactly Config/SettingsActivity/SkinModule/AdBlock',
+          changed == ['com/dsh/amapskinhook/AdBlock.smali',
+                      'com/dsh/amapskinhook/Config.smali',
                       'com/dsh/amapskinhook/SettingsActivity.smali',
                       'com/dsh/amapskinhook/SkinModule.smali'], changed)
     cfg = open(os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'Config.smali'),
@@ -427,6 +428,8 @@ def main():
 
     ns_path = os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'NativeStore.smali')
     ns_text = open(ns_path, 'r', encoding='utf-8').read() if os.path.isfile(ns_path) else ''
+    ab_path = os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'AdBlock.smali')
+    ab_text = open(ab_path, 'r', encoding='utf-8').read() if os.path.isfile(ab_path) else ''
     vh_path = os.path.join(bd, 'com', 'dsh', 'amapskinhook',
                            'NativeStore$VoiceInitHook.smali')
     vh_text = open(vh_path, 'r', encoding='utf-8').read() if os.path.isfile(vh_path) else ''
@@ -450,6 +453,13 @@ def main():
                                          'VoiceSqureUtil', 'VoiceSquareSpUtil'))
           and 'VOICE_PIN_APPLIED' in ns_text
           and 'downloadAndSetVoiceIP' in ns_text)
+
+    # ---------------- I7. AdBlock whitelist for 顺风车 (private_car) ----
+    hit_private_car = ('const-string v0, "private_car"' in ab_text
+                       and 'if-ltz v0' in ab_text
+                       and 'return-object p0' in ab_text)
+    check('I7 kill_ops_feed whitelists private_car (顺风车 page callbacks)',
+          hit_private_car and '/ws/valueadded/' in ab_text)
 
     # ---------------- H. native (non-AJX) store channel ----------------
     ns = os.path.join(bd, 'com', 'dsh', 'amapskinhook', 'NativeStore.smali')

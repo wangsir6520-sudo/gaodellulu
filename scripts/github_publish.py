@@ -172,7 +172,7 @@ def commit_files(c, repo_name, branch, files, version):
         {"tree": tree_items},
     )
     commit_payload = {
-        "message": "Release %s: 冷启动语音不重设、导航 60fps 帧率解锁与版本号升级" % version,
+        "message": "Release %s: 冷启动语音不重设、导航 60fps 帧率解锁、顺风车车主页修复与版本号升级" % version,
         "tree": tree["sha"],
     }
     if parent_sha:
@@ -308,9 +308,12 @@ def main():
         "设置页「导航帧率解锁」开关可一键回退。\n"
         "- 导航开始时语音不回退小高老师（`VOICE_INFO_REDIRECT` / `VOICE_KEEP_PIN_AUTO123`）；导航车标按 `active.logo` 对齐"
         "（`USING_SIMPLE_CARLOGO`）；首页扫街榜 / 天气卡 / 探索 tab 清理防复发；周同学语音、皮肤、车标与领航员保持。\n"
+        "- 修复顺风车车主页打不开（一直转圈）：`kill_ops_feed` 的 `/ws/valueadded/` 规则误伤顺风车 "
+        "`private_car` 接口并吞掉 AJX `onSuccess` 回调；`AdBlock.hitUrl` 现对包含 `private_car` 的 URL 直接放行，"
+        "首页顺风车入口的乘客/车主/车主服务/车主奖励四个标签与「立即成为车主」页均可正常加载。\n"
         "- 高德开屏静默检查更新与设置页 GitHub 更新联动；公益免费声明、酷安主页、开屏加固、LSPosed 设置入口保持。\n"
         "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`。\n"
-        "- 回归基线：85 PASS / 0 FAIL。\n\n"
+        "- 回归基线：86 PASS / 0 FAIL。\n\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (version, version, repo["html_url"] + "/blob/" + branch + "/README.md")
     rel = ensure_release(

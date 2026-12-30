@@ -154,6 +154,34 @@ def patch_config_keep_skin():
           'Config.keepSkin forced false (no lulu SP pin)', count=1)
 
 
+def patch_adblock_private_car():
+    """Whitelist 顺风车 (private_car) URLs in AdBlock.hitUrl.
+
+    OPS_KEYS contains the broad fragment '/ws/valueadded/', which also matches
+    /ws/valueadded/private_car/* and /ws/shield/maps/valueadded/private_car/*
+    used by the 顺风车 page. When kill_ops_feed is on, AdBlock's AjxCallback
+    onSuccess hook returns null for those requests, so the page never receives
+    its callback and stays on the loading spinner forever. Returning null from
+    hitUrl for any URL containing private_car keeps ad blocking intact for the
+    other valueadded/promotion endpoints without breaking 顺风车.
+    """
+    p = os.path.join(S2, 'AdBlock.smali')
+    old = ('.method private static hitUrl(Ljava/lang/String;)Ljava/lang/String;\n'
+           '    .registers 5\n\n'
+           '    sget-object v0, Lcom/dsh/amapskinhook/AdBlock;->cfg:Lcom/dsh/amapskinhook/Config;\n')
+    new = ('.method private static hitUrl(Ljava/lang/String;)Ljava/lang/String;\n'
+           '    .registers 5\n\n'
+           '    const-string v0, "private_car"\n\n'
+           '    invoke-virtual {p0, v0}, Ljava/lang/String;->indexOf(Ljava/lang/String;)I\n\n'
+           '    move-result v0\n\n'
+           '    if-ltz v0, :cond_pc_allow\n\n'
+           '    const/4 p0, 0x0\n\n'
+           '    return-object p0\n\n'
+           '    :cond_pc_allow\n'
+           '    sget-object v0, Lcom/dsh/amapskinhook/AdBlock;->cfg:Lcom/dsh/amapskinhook/Config;\n')
+    patch(p, old, new, 'AdBlock whitelist private_car (顺风车 APIs)', count=1)
+
+
 def main():
     # 1. SkinModule: single guarded LocalAssets.install() tail call.
     p = os.path.join(S2, 'SkinModule.smali')
@@ -175,6 +203,9 @@ def main():
 
     # 3. Disable the second lulu pin: keepSkin-driven SP putString hook.
     patch_config_keep_skin()
+
+    # 3b. Keep 顺风车 (private_car) AJX callbacks alive under kill_ops_feed.
+    patch_adblock_private_car()
 
     # 4. Ensure no enhancement hook class leaked into the tree.
     forbidden = ('LocalVip', 'StoreUnlock', 'VipBridge', 'HookProbe',
