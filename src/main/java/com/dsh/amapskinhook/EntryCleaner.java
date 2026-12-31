@@ -54,22 +54,56 @@ public final class EntryCleaner {
     private static boolean sKillSplashAlimama = true;
     private static boolean sKillPromoCards = true;
     private static boolean sKillToolsGrid = true;
+    private static boolean sKillToolRent = true;
+    private static boolean sKillToolTrain = true;
+    private static boolean sKillToolScenic = true;
+    private static boolean sKillToolShop = true;
+    private static boolean sKillToolTravel = true;
+    private static boolean sKillTabVoice = true;
+    private static boolean sKillTabTaxi = true;
+    private static boolean sKillTalentCards = true;
+    private static boolean sKillGuessCards = true;
+    private static boolean sKillBlankSpace = true;
+    private static boolean sKillActivityCards = true;
+    private static boolean sKillMineOrders = true;
+    private static boolean sKillMineLulu = true;
+    private static int sFeedListLog;
     private static final String DEFAULT_SEARCH_HINT = "查找地点、公交、地铁";
     private static int sAlimamaLog;
     private static int sPromoLog;
     private static int sToolsHiddenLog;
+    private static final StringBuilder sPruneNames = new StringBuilder();
     private static final List<WeakReference<View>> sToolsHidden =
             new ArrayList<WeakReference<View>>();
+    private static final java.util.WeakHashMap<View, int[]> sToolSlots =
+            new java.util.WeakHashMap<View, int[]>();
+    private static final java.util.WeakHashMap<View, String> sToolHiddenText =
+            new java.util.WeakHashMap<View, String>();
+    private static final java.util.WeakHashMap<View, WeakReference<View>> sToolHiddenLabel =
+            new java.util.WeakHashMap<View, WeakReference<View>>();
+    private static final List<WeakReference<View>> sFeedHidden =
+            new ArrayList<WeakReference<View>>();
+    private static final java.util.WeakHashMap<View, Integer> sFeedHeight =
+            new java.util.WeakHashMap<View, Integer>();
+    private static final java.util.WeakHashMap<ViewGroup, Integer> sFeedListH =
+            new java.util.WeakHashMap<ViewGroup, Integer>();
+    private static final java.util.Map<String, WeakReference<View>> sHiddenTabs =
+            new java.util.HashMap<String, WeakReference<View>>();
+    private static int sFeedHiddenLog;
+    private static WeakReference<View> sBlankPanel;
+    private static android.graphics.drawable.Drawable sBlankPanelBg;
+    private static int sTabHiddenLog;
     private static boolean sLoaded;
     private static boolean sInstalled;
     private static long sLastRefresh;
     private static int sRefreshLogCount;
     private static int sSaojieRemoved;
-    private static int sExploreHidden;
     private static int sTicks;
     private static Activity sLastActivity;
+    private static final List<WeakReference<Activity>> sSeenActs =
+            new ArrayList<WeakReference<Activity>>();
+    private static int sResumeLog;
     private static Handler sMainHandler;
-    private static WeakReference<View> sHiddenTab;
     private static final List<WeakReference<View>> sSaojieHidden =
             new ArrayList<WeakReference<View>>();
     private static final List<WeakReference<View>> sPlaceholderHidden =
@@ -201,32 +235,31 @@ public final class EntryCleaner {
         } catch (Throwable t) {
             note("ENTRY_CLEANER_AJX_ERROR " + t);
         }
-        // Block 扫街榜 feed cards on their very first draw. AJX binds card
-        // titles asynchronously, so geometry + AjxList2 direct-child ancestry
-        // is used as the early predicate, with title matching as a fallback.
+        // Block 扫街榜 feed cards before their first draw. AjxAbsoluteLayout
+        // skips draw()/onDraw() on the ViewGroup willNotDraw fast path, so
+        // onLayout is the last hook before the card is painted. Geometry +
+        // home-subtree identifies the cards the moment layout assigns their
+        // final size, and setting GONE there keeps the frame from ever
+        // containing them (no flash on cold start).
         try {
             Class<?> abs = XposedHelpers.findClass(
                     "com.autonavi.minimap.ajx3.widget.view.AjxAbsoluteLayout", cl);
-            XposedBridge.hookAllMethods(abs, "onDraw", new XC_MethodHook() {
+            XposedBridge.hookAllMethods(abs, "onLayout", new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     try {
                         if (isNavigatingFast()) return;
                         View v = (View) p.thisObject;
-                        if (isHiddenByUs(v)) {
-                            p.setResult(null);
-                            return;
-                        }
-                        if (!killSaojie() || !isHomeSubtree(v) || !inFeedList(v)) return;
                         if (!cardGeometry(v)) return;
+                        if (!killSaojie() || !isHomeSubtree(v)) return;
                         String title = findSaojieCardTitle(v, 0);
-                        hideSaojieView(v, title != null ? title : "prebind");
+                        hideSaojieView(v, title != null ? title : "prebind-layout");
                         p.setResult(null);
                     } catch (Throwable ignored) {
                     }
                 }
             });
-            note("ENTRY_CLEANER card onDraw hook installed");
+            note("ENTRY_CLEANER card onLayout hook installed");
         } catch (Throwable t) {
             note("ENTRY_CLEANER_AJXABS_ERROR " + t);
         }
@@ -272,8 +305,21 @@ public final class EntryCleaner {
         } catch (Throwable ignored) {
             // Main Activity may not be loaded yet; ActivityThread fallback covers it.
         }
+        try {
+            Class<?> instCls = Class.forName("android.app.Instrumentation");
+            XposedBridge.hookAllMethods(instCls, "callActivityOnResume", new ResumeHook());
+            note("ENTRY_CLEANER resume hook installed");
+        } catch (Throwable t) {
+            note("ENTRY_CLEANER resume hook miss " + t);
+        }
         installSplashHardening(cl);
         installPromoHooks(cl);
+        try {
+            XposedBridge.hookAllMethods(View.class, "setVisibility", new ViewVisibilityHook());
+            note("TOOLS_GRID visibility guard installed");
+        } catch (Throwable t) {
+            note("TOOLS_GRID visibility guard miss " + t);
+        }
         installNaviStateHooks(cl);
         if (any) {
             sInstalled = true;
@@ -471,6 +517,14 @@ public final class EntryCleaner {
         } catch (Throwable t) {
             note("PROMO_CARDS hotword hook miss " + t);
         }
+        try {
+            Class<?> label = XposedHelpers.findClass(
+                    "com.autonavi.bundle.amaphome.lite.quickservice.toolbox.Label", cl);
+            XposedBridge.hookAllMethods(label, "setText", new ToolLabelHook());
+            note("TOOLS_GRID label hook installed");
+        } catch (Throwable t) {
+            note("TOOLS_GRID label hook miss " + t);
+        }
     }
 
     private static void hookSplashMethods(ClassLoader cl, String name,
@@ -545,6 +599,19 @@ public final class EntryCleaner {
                 sKillSplashAlimama = readBool(text, "kill_splash_alimama", splash);
                 sKillPromoCards = readBool(text, "kill_promo_cards", splash);
                 sKillToolsGrid = readBool(text, "kill_tools_grid", splash);
+                sKillToolRent = readBool(text, "kill_tool_rent", true);
+                sKillToolTrain = readBool(text, "kill_tool_train", true);
+                sKillToolScenic = readBool(text, "kill_tool_scenic", true);
+                sKillToolShop = readBool(text, "kill_tool_shop", true);
+                sKillToolTravel = readBool(text, "kill_tool_travel", true);
+                sKillTabVoice = readBool(text, "kill_tab_voice", true);
+                sKillTabTaxi = readBool(text, "kill_tab_taxi", true);
+                sKillTalentCards = readBool(text, "kill_talent_cards", true);
+                sKillGuessCards = readBool(text, "kill_feed", true);
+                sKillBlankSpace = readBool(text, "kill_blank_space", true);
+                sKillActivityCards = readBool(text, "kill_activity_cards", true);
+                sKillMineOrders = readBool(text, "kill_mine_orders", true);
+                sKillMineLulu = readBool(text, "kill_mine_lulu_promo", true);
                 sLoaded = true;
                 if (sRefreshLogCount < 3) {
                     sRefreshLogCount++;
@@ -582,6 +649,32 @@ public final class EntryCleaner {
                         .invoke(inst, "kill_promo_cards", splash);
                 sKillToolsGrid = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
                         .invoke(inst, "kill_tools_grid", splash);
+                sKillToolRent = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tool_rent", true);
+                sKillToolTrain = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tool_train", true);
+                sKillToolScenic = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tool_scenic", true);
+                sKillToolShop = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tool_shop", true);
+                sKillToolTravel = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tool_travel", true);
+                sKillTabVoice = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tab_voice", true);
+                sKillTabTaxi = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_tab_taxi", true);
+                sKillTalentCards = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_talent_cards", true);
+                sKillGuessCards = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_feed", true);
+                sKillBlankSpace = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_blank_space", true);
+                sKillActivityCards = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_activity_cards", true);
+                sKillMineOrders = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_mine_orders", true);
+                sKillMineLulu = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "kill_mine_lulu_promo", true);
                 sLoaded = true;
                 return;
             }
@@ -599,6 +692,19 @@ public final class EntryCleaner {
             sKillSplashAlimama = readBool(xml, "kill_splash_alimama", splash);
             sKillPromoCards = readBool(xml, "kill_promo_cards", splash);
             sKillToolsGrid = readBool(xml, "kill_tools_grid", splash);
+            sKillToolRent = readBool(xml, "kill_tool_rent", true);
+            sKillToolTrain = readBool(xml, "kill_tool_train", true);
+            sKillToolScenic = readBool(xml, "kill_tool_scenic", true);
+            sKillToolShop = readBool(xml, "kill_tool_shop", true);
+            sKillToolTravel = readBool(xml, "kill_tool_travel", true);
+            sKillTabVoice = readBool(xml, "kill_tab_voice", true);
+            sKillTabTaxi = readBool(xml, "kill_tab_taxi", true);
+            sKillTalentCards = readBool(xml, "kill_talent_cards", true);
+            sKillGuessCards = readBool(xml, "kill_feed", true);
+            sKillBlankSpace = readBool(xml, "kill_blank_space", true);
+            sKillActivityCards = readBool(xml, "kill_activity_cards", true);
+            sKillMineOrders = readBool(xml, "kill_mine_orders", true);
+            sKillMineLulu = readBool(xml, "kill_mine_lulu_promo", true);
             sLoaded = true;
         } catch (Throwable ignored) {
         }
@@ -666,6 +772,78 @@ public final class EntryCleaner {
         return sKillToolsGrid;
     }
 
+    public static boolean killToolRent() {
+        refresh();
+        return sKillToolRent;
+    }
+
+    public static boolean killToolTrain() {
+        refresh();
+        return sKillToolTrain;
+    }
+
+    public static boolean killToolScenic() {
+        refresh();
+        return sKillToolScenic;
+    }
+
+    public static boolean killToolShop() {
+        refresh();
+        return sKillToolShop;
+    }
+
+    public static boolean killToolTravel() {
+        refresh();
+        return sKillToolTravel;
+    }
+
+    /** True when any tool-grid filter (promo set or a single tool) is enabled. */
+    public static boolean anyToolFilter() {
+        refresh();
+        return sKillToolsGrid || sKillToolRent || sKillToolTrain
+                || sKillToolScenic || sKillToolShop || sKillToolTravel;
+    }
+
+    public static boolean killTabVoice() {
+        refresh();
+        return sKillTabVoice;
+    }
+
+    public static boolean killTabTaxi() {
+        refresh();
+        return sKillTabTaxi;
+    }
+
+    public static boolean killTalentCards() {
+        refresh();
+        return sKillTalentCards;
+    }
+
+    public static boolean killGuessCards() {
+        refresh();
+        return sKillGuessCards;
+    }
+
+    public static boolean killBlankSpace() {
+        refresh();
+        return sKillBlankSpace;
+    }
+
+    public static boolean killActivityCards() {
+        refresh();
+        return sKillActivityCards;
+    }
+
+    public static boolean killMineOrders() {
+        refresh();
+        return sKillMineOrders;
+    }
+
+    public static boolean killMineLuluPromo() {
+        refresh();
+        return sKillMineLulu;
+    }
+
     /** Quick gate before JSON parsing. */
     private static boolean interesting(String s) {
         if (s.indexOf("扫街") >= 0 || s.indexOf("saojie") >= 0
@@ -678,7 +856,13 @@ public final class EntryCleaner {
                 || s.indexOf("打车") >= 0)) {
             return true;
         }
-        return sKillToolsGrid && s.indexOf("toolsRecommend") >= 0;
+        if (anyToolFilter() && s.indexOf("toolsRecommend") >= 0) return true;
+        if (sKillGuessCards && s.indexOf("猜你喜欢") >= 0) return true;
+        if (sKillTalentCards && (s.indexOf("达人任务") >= 0
+                || s.indexOf("去达人") >= 0 || s.indexOf("达人中心") >= 0)) {
+            return true;
+        }
+        return false;
     }
 
     /** Returns a new body when changed, or null when unchanged. */
@@ -691,20 +875,25 @@ public final class EntryCleaner {
             boolean saojie = killSaojie();
             boolean explore = killExplore();
             boolean promo = killPromoCards();
-            boolean tools = killToolsGrid();
-            if (!saojie && !explore && !promo && !tools) return null;
+            boolean tools = anyToolFilter();
+            boolean guess = killGuessCards();
+            boolean talent = killTalentCards();
+            if (!saojie && !explore && !promo && !tools && !guess && !talent) return null;
             if (!interesting(body)) return null;
             Object root = (c0 == '[') ? new JSONArray(body) : new JSONObject(body);
-            int n = walk(root, saojie, explore, promo, tools);
+            int n = walk(root, saojie, explore, promo, tools, guess, talent);
             if (n == 0) return null;
             String out = root.toString();
             if (out.equals(body)) return null;
             if (saojie) sSaojieRemoved += n;
             if (sSaojieRemoved <= 12) note("ENTRY_CLEANER pruned n=" + n + " len=" + out.length());
-            if ((promo || tools) && sPromoLog < 12) {
+            if ((promo || tools || guess || talent) && sPromoLog < 12) {
                 sPromoLog++;
-                note("PROMO_CARDS pruned n=" + n + " promo=" + promo + " tools=" + tools);
+                note("PROMO_CARDS pruned n=" + n + " promo=" + promo + " tools=" + tools
+                        + " guess=" + guess + " talent=" + talent
+                        + " removed=" + sPruneNames);
             }
+            sPruneNames.setLength(0);
             return out;
         } catch (Throwable t) {
             note("ENTRY_CLEANER_ERROR " + t);
@@ -713,7 +902,7 @@ public final class EntryCleaner {
     }
 
     private static int walk(Object o, boolean saojie, boolean explore,
-                            boolean promo, boolean tools) {
+                            boolean promo, boolean tools, boolean guess, boolean talent) {
         int n = 0;
         if (o instanceof JSONArray) {
             JSONArray a = (JSONArray) o;
@@ -724,7 +913,17 @@ public final class EntryCleaner {
                     n++;
                     continue;
                 }
-                n += walk(item, saojie, explore, promo, tools);
+                if ((guess || talent) && item instanceof JSONObject
+                        && isPromoCardItem((JSONObject) item, guess, talent)) {
+                    if (sPruneNames.length() < 200) {
+                        sPruneNames.append("F:").append(((JSONObject) item)
+                                .optString("name", "card")).append(' ');
+                    }
+                    a.remove(i);
+                    n++;
+                    continue;
+                }
+                n += walk(item, saojie, explore, promo, tools, guess, talent);
             }
         } else if (o instanceof JSONObject) {
             JSONObject j = (JSONObject) o;
@@ -745,7 +944,7 @@ public final class EntryCleaner {
                 if (tools && "toolsRecommend".equals(k) && v instanceof JSONObject) {
                     n += pruneToolsGrid(v);
                 }
-                n += walk(v, saojie, explore, promo, tools);
+                n += walk(v, saojie, explore, promo, tools, guess, talent);
             }
         }
         return n;
@@ -757,6 +956,9 @@ public final class EntryCleaner {
         for (int i = a.length() - 1; i >= 0; i--) {
             Object item = a.opt(i);
             if (item instanceof JSONObject && isTaxiCard((JSONObject) item)) {
+                Object nm = ((JSONObject) item).opt("cardName");
+                if (nm == null) nm = ((JSONObject) item).opt("name");
+                if (sPruneNames.length() < 200) sPruneNames.append("C:").append(nm).append(' ');
                 a.remove(i);
                 n++;
             }
@@ -786,6 +988,24 @@ public final class EntryCleaner {
         return false;
     }
 
+    /** Feed promo card object: 猜你喜欢 / 达人任务 cards. Card-shaped only so a
+     *  big nested page payload containing the word is never dropped whole. */
+    private static boolean isPromoCardItem(JSONObject j, boolean guess, boolean talent) {
+        if (!(j.has("cardName") || j.has("card_name") || j.has("bizName")
+                || j.has("biz_name") || j.has("dataKey") || j.has("data_key")
+                || j.has("dataType") || j.has("data_type") || j.has("cardId")
+                || j.has("card_id") || j.has("schema") || j.has("template"))) {
+            return false;
+        }
+        if (j.has("lineList") || j.has("dataList") || j.has("children")) return false;
+        String all = j.toString();
+        if (all.length() > 6000) return false;
+        if (guess && all.indexOf("猜你喜欢") >= 0) return true;
+        if (talent && (all.indexOf("达人任务") >= 0 || all.indexOf("去达人") >= 0
+                || all.indexOf("达人中心") >= 0)) return true;
+        return false;
+    }
+
     /** Home tool grid pruning (kill_tools_grid): only inside toolsRecommend. */
     private static int pruneToolsGrid(Object o) {
         int n = 0;
@@ -794,6 +1014,8 @@ public final class EntryCleaner {
             for (int i = a.length() - 1; i >= 0; i--) {
                 Object item = a.opt(i);
                 if (item instanceof JSONObject && isGridToolItem((JSONObject) item)) {
+                    Object nm = ((JSONObject) item).opt("name");
+                    if (sPruneNames.length() < 200) sPruneNames.append("T:").append(nm).append(' ');
                     a.remove(i);
                     n++;
                     continue;
@@ -813,11 +1035,18 @@ public final class EntryCleaner {
     private static boolean isGridToolItem(JSONObject j) {
         String name = j.optString("name", "").trim();
         if (name.length() == 0 || name.length() > 12) return false;
-        boolean target = name.indexOf("更多工具") >= 0 || "更多".equals(name)
+        boolean target = (killToolsGrid() && (name.indexOf("更多工具") >= 0
+                || "更多".equals(name)
                 || name.indexOf("扫街") >= 0
                 || name.indexOf("秒送") >= 0
                 || name.indexOf("订酒店") >= 0
-                || name.indexOf("高德出行节") >= 0;
+                || name.indexOf("高德出行节") >= 0
+                || name.indexOf("超划算") >= 0 || name.indexOf("代驾") >= 0))
+                || (killToolRent() && name.indexOf("租车") >= 0)
+                || (killToolTrain() && name.indexOf("火车票") >= 0)
+                || (killToolScenic() && name.indexOf("景点游玩") >= 0)
+                || (killToolShop() && name.indexOf("我的店铺") >= 0)
+                || (killToolTravel() && name.indexOf("旅游度假") >= 0);
         if (!target) return false;
         return j.has("id") || j.has("schema") || j.has("red_dot_key")
                 || j.has("icon") || j.has("iconUrl");
@@ -877,9 +1106,12 @@ public final class EntryCleaner {
                         // whichever live Activity currently hosts the home
                         // subtree so neither 扫街榜 nor the 探索 tab can
                         // reappear after returning from 我的 / 皮肤 / 会场.
-                        if (!hasHomeDecor(sLastActivity)) {
-                            Activity fresh = currentActivity();
-                            if (hasHomeDecor(fresh)) sLastActivity = fresh;
+                        if (!hasHomeDecor(sLastActivity) || !isHomeShown(sLastActivity)) {
+                            Activity fresh = pickHomeActivity();
+                            if (fresh != null && fresh != sLastActivity && hasHomeDecor(fresh)) {
+                                sLastActivity = fresh;
+                                note("ENTRY_CLEANER act switch -> " + fresh.getClass().getName());
+                            }
                         }
                         if (sTicks == 1) {
                             note("ENTRY_CLEANER tick act=" + (sLastActivity == null
@@ -911,46 +1143,57 @@ public final class EntryCleaner {
     }
 
     /** Hide or restore the bottom 探索 tab item without destroying its view. */
+    private static final String[][] TAB_TARGETS = {
+        {"explore", "探索"},
+        {"tab_voice", "长按说话"},
+        {"tab_taxi", "打车"}
+    };
+
+    private static boolean tabTargetOn(String key) {
+        if ("explore".equals(key)) return killExplore();
+        if ("tab_voice".equals(key)) return killTabVoice();
+        if ("tab_taxi".equals(key)) return killTabTaxi();
+        return false;
+    }
+
+    /** Hide/restore bottom navigation tabs (探索 / 长按说话 / 打车). */
     private static void syncExploreDecor(Activity a) {
         try {
-            if (!killExplore()) {
-                if (sHiddenTab != null) {
-                    View old = sHiddenTab.get();
-                    sHiddenTab = null;
-                    if (old != null) {
-                        old.setVisibility(View.VISIBLE);
-                        ViewParent p = old.getParent();
-                        if (p instanceof View) ((View) p).requestLayout();
-                        note("ENTRY_CLEANER explore tab restored");
-                    }
-                }
-                return;
-            }
             View decor = a.getWindow().getDecorView();
-            if (sHiddenTab != null) {
-                View old = sHiddenTab.get();
-                // A stale WeakReference from a previous Activity/decor must
-                // never suppress hiding the 探索 tab on the current home view.
-                if (old == null || !isInViewTree(old, decor)) sHiddenTab = null;
-            }
-            if (sHiddenTab != null && sHiddenTab.get().getVisibility() == View.GONE) {
+            if (decor == null) return;
+            boolean anyOn = killExplore() || killTabVoice() || killTabTaxi();
+            if (!anyOn) {
+                restoreAllTabs();
                 return;
             }
             if (!isHomeFront(decor)) return;
-            View label = findExploreLabelView(decor);
-            if (label == null) return;
-            ViewParent p = label.getParent();
-            if (!(p instanceof View)) return;
-            View item = (View) p;
-            if (item.getWidth() >= decor.getWidth() * 3 / 4) return;
-            if (item.getVisibility() != View.GONE) {
-                item.setVisibility(View.GONE);
-                sHiddenTab = new WeakReference<View>(item);
-                ViewParent parent = item.getParent();
-                if (parent instanceof View) ((View) parent).requestLayout();
-                if (sExploreHidden < 8) {
-                    sExploreHidden++;
-                    note("ENTRY_CLEANER explore tab hidden class=" + item.getClass().getSimpleName());
+            for (int i = 0; i < TAB_TARGETS.length; i++) {
+                String key = TAB_TARGETS[i][0];
+                String text = TAB_TARGETS[i][1];
+                if (!tabTargetOn(key)) {
+                    restoreTab(key);
+                    continue;
+                }
+                WeakReference<View> ref = sHiddenTabs.get(key);
+                View item = ref == null ? null : ref.get();
+                if (item != null && isInViewTree(item, decor)
+                        && item.getVisibility() == View.GONE) {
+                    continue;
+                }
+                View label = findTabLabel(decor, a, text);
+                if (label == null) continue;
+                View tab = tabItemOf(label, decor);
+                if (tab == null) continue;
+                if (tab.getVisibility() != View.GONE) {
+                    tab.setVisibility(View.GONE);
+                    sHiddenTabs.put(key, new WeakReference<View>(tab));
+                    if (sTabHiddenLog < 12) {
+                        sTabHiddenLog++;
+                        note("ENTRY_CLEANER tab hidden " + text + " cls="
+                                + tab.getClass().getSimpleName());
+                    }
+                    ViewParent parent = tab.getParent();
+                    if (parent instanceof View) ((View) parent).requestLayout();
                 }
             }
         } catch (Throwable t) {
@@ -958,6 +1201,78 @@ public final class EntryCleaner {
         }
     }
 
+    private static void restoreAllTabs() {
+        if (sHiddenTabs.isEmpty()) return;
+        java.util.List<String> keys = new ArrayList<String>(sHiddenTabs.keySet());
+        for (int i = 0; i < keys.size(); i++) restoreTab(keys.get(i));
+    }
+
+    private static void restoreTab(String key) {
+        WeakReference<View> r = sHiddenTabs.remove(key);
+        View old = r == null ? null : r.get();
+        if (old != null && old.getVisibility() == View.GONE) {
+            old.setVisibility(View.VISIBLE);
+            ViewParent p = old.getParent();
+            if (p instanceof View) ((View) p).requestLayout();
+        }
+    }
+
+    private static View findTabLabel(View v, Activity a, String text) {
+        if (v instanceof TextView) {
+            CharSequence t = ((TextView) v).getText();
+            if (t != null && text.equals(t.toString().trim())
+                    && isBottomTabLabel((TextView) v, a)) {
+                return v;
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View found = findTabLabel(g.getChildAt(i), a, text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** A bottom-bar tab label: resource id tab_name_v2 or inside LiteTabBar. */
+    private static boolean isBottomTabLabel(TextView t, Activity a) {
+        try {
+            int id = t.getId();
+            if (id != View.NO_ID && a != null) {
+                String nm = a.getResources().getResourceEntryName(id);
+                if ("tab_name_v2".equals(nm)) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        ViewParent p = t.getParent();
+        for (int i = 0; i < 8 && p instanceof View; i++, p = ((View) p).getParent()) {
+            String cn = ((View) p).getClass().getName();
+            if (cn.indexOf("LiteTabBar") >= 0 || cn.indexOf("TabItemLayoutV2") >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Climb from the tab label to the tab item (small container inside bar). */
+    private static View tabItemOf(View label, View decor) {
+        View cur = label;
+        ViewParent p = label.getParent();
+        int maxW = decor.getWidth() * 3 / 4;
+        for (int i = 0; i < 8 && p instanceof View; i++) {
+            View pv = (View) p;
+            if (pv == decor) break;
+            String cn = pv.getClass().getName();
+            if (cn.indexOf("LiteTabBar") >= 0) break;
+            if (pv.getWidth() > 0 && pv.getHeight() > 0) {
+                if (pv.getWidth() > maxW) break;
+                cur = pv;
+            }
+            p = pv.getParent();
+        }
+        return cur == label ? null : cur;
+    }
     static String queryParam(String url, String key) {
         try {
             int q = url.indexOf('?');
@@ -1039,15 +1354,39 @@ public final class EntryCleaner {
     private static void syncSaojieDecor(Activity a) {
         try {
             boolean saojie = killSaojie();
-            boolean tools = killToolsGrid();
+            boolean tools = anyToolFilter();
+            boolean cards = killGuessCards() || killTalentCards() || killActivityCards()
+                    || killMineOrders() || killMineLuluPromo();
             if (!saojie) restoreSaojie();
-            if (!tools) restoreToolGrid();
-            if (!saojie && !tools) return;
+            if (tools) restoreUnfilteredTools();
+            else restoreToolGrid();
+            if (!cards) restoreFeedCards();
+            if (!saojie && !tools && !cards) return;
             View decor = a.getWindow().getDecorView();
+            // AJX home grid label hook handles new items; this traversal is
+            // the periodic safety net over the current and other live decors.
+            if (tools) {
+                scanToolGrid(decor);
+                if (killBlankSpace()) reflowToolGrid();
+                for (int i = 0; i < sSeenActs.size(); i++) {
+                    Activity other = sSeenActs.get(i).get();
+                    if (other == null || other == a || other.isFinishing()
+                            || other.getWindow() == null) continue;
+                    View od = other.getWindow().getDecorView();
+                    if (od != null && od != decor) scanToolGrid(od);
+                }
+            }
+            if (cards) {
+                scanPromoList(decor);
+                if (killBlankSpace()) {
+                    reflowPromoList(decor);
+                    shrinkPromoList(decor);
+                } else {
+                    restoreFeedListHeights();
+                }
+            }
             View home = findHomeRoot(decor);
             // Everything mutated below is strictly inside the home subtree.
-            // A full-screen transparent overlay above the home page must not
-            // disable pruning; isHomeFront() only guards the global 探索 tab.
             if (home == null || !home.isShown()) return;
             int w = decor.getWidth();
             int h = decor.getHeight();
@@ -1058,31 +1397,30 @@ public final class EntryCleaner {
                 hideFeedPlaceholder(home);
                 collapseSaojieList();
             }
-            if (tools) scanToolGrid(home);
+            if (cards) scanPromoCards(home, home, w, h);
+            if (killBlankSpace()) {
+                collapseBlankPanel(home);
+            } else {
+                restoreBlankPanel();
+            }
         } catch (Throwable t) {
             note("ENTRY_CLEANER_SAOJIE_ERROR " + t);
         }
     }
-
-    /** View-side fallback for kill_tools_grid: hide only tool_box_item cells
-     *  whose label is in the target list (更多工具/扫街/秒送/订酒店/出行节). */
+    /** View-side fallback for kill_tools_grid. The grid is the native
+     *  ToolboxPanelV3: every cell is a clickable DtLinearLayout holding a
+     *  custom-drawn Label (mText only, no resource id). Match the label text
+     *  and hide the enclosing cell; the primary path is ToolLabelHook on
+     *  Label#setText, this traversal is the periodic safety net. */
     private static void scanToolGrid(View v) {
         try {
             if (v == null || isHiddenByUs(v)) return;
-            if (isToolBoxItem(v)) {
-                String label = collectText(v, 0);
-                if (isGridToolLabel(label)) {
-                    if (v.getVisibility() != View.GONE) {
-                        v.setVisibility(View.GONE);
-                        sToolsHidden.add(new WeakReference<View>(v));
-                        if (sToolsHiddenLog < 12) {
-                            sToolsHiddenLog++;
-                            note("TOOLS_GRID hidden label=" + label);
-                        }
-                        ViewParent p = v.getParent();
-                        if (p instanceof View) ((View) p).requestLayout();
-                    }
-                }
+            if (isToolboxLabel(v)) {
+                hideToolCell(v, collectText(v, 0));
+                return;
+            }
+            if (isAjxToolLabel(v)) {
+                hideAjxToolCell(v, collectText(v, 0));
                 return;
             }
             if (v instanceof ViewGroup) {
@@ -1095,24 +1433,170 @@ public final class EntryCleaner {
         }
     }
 
-    private static boolean isToolBoxItem(View v) {
+    static void hideToolCell(View label, String text) {
         try {
-            int id = v.getId();
-            if (id == View.NO_ID || v.getResources() == null) return false;
-            String n = v.getResources().getResourceEntryName(id);
-            return n != null && n.indexOf("tool_box_item") >= 0;
+            if (label == null || !isHideToolLabel(text)) return;
+            if (!underToolboxPanel(label)) return;
+            View cell = toolCell(label);
+            if (cell == null) return;
+            if (cell.getVisibility() == View.GONE && isToolHidden(cell)) return;
+            cell.setVisibility(View.GONE);
+            cell.setClickable(false);
+            cell.setEnabled(false);
+            cell.setAlpha(0f);
+            if (label.getVisibility() != View.GONE) label.setVisibility(View.GONE);
+            rememberToolHidden(cell);
+            sToolHiddenText.put(cell, text);
+            sToolHiddenLabel.put(cell, new WeakReference<View>(label));
+            if (sToolsHiddenLog < 16) {
+                sToolsHiddenLog++;
+                note("TOOLS_GRID hidden label=" + text);
+            }
+            ViewParent p = cell.getParent();
+            if (p instanceof View) ((View) p).requestLayout();
         } catch (Throwable ignored) {
-            return false;
         }
     }
 
-    private static boolean isGridToolLabel(String s) {
-        if (s == null || s.length() == 0) return false;
-        return s.indexOf("更多工具") >= 0 || "更多".equals(s)
-                || s.indexOf("扫街") >= 0 || s.indexOf("秒送") >= 0
-                || s.indexOf("订酒店") >= 0 || s.indexOf("高德出行节") >= 0;
+
+
+
+    /** Log every shown view intersecting the 更多工具 text rect (996..1150, 2070..2150). */
+
+
+
+    /** Capture the root view of every window added in this process. The host
+     *  draws the home page inside SplashActivity's window, whose Activity
+     *  instance is absent from ActivityThread.mActivities. */
+
+
+
+    private static boolean underToolboxPanel(View v) {
+        ViewParent p = v.getParent();
+        for (int i = 0; i < 8 && p instanceof View; i++) {
+            String cn = p.getClass().getName();
+            if (cn.indexOf("ToolboxPanelV3") >= 0) return true;
+            p = ((View) p).getParent();
+        }
+        return false;
     }
 
+    private static boolean isToolboxLabel(View v) {
+        String cn = v.getClass().getName();
+        return cn.endsWith(".toolbox.Label") || cn.indexOf(".toolbox.Label") >= 0;
+    }
+
+    private static boolean isAjxToolLabel(View v) {
+        return "com.autonavi.minimap.ajx3.widget.view.Label".equals(v.getClass().getName());
+    }
+
+    /** The visible home tool grid is AJX DOM: each cell is an ajx3 Container
+     *  (contentDescription = label text, ~180x168) wrapping an ajx3 Label. */
+    private static View ajxToolCell(View label, String text) {
+        int rw = 1200, rh = 2670;
+        try {
+            android.util.DisplayMetrics dm = label.getResources().getDisplayMetrics();
+            if (dm.widthPixels > 0) rw = dm.widthPixels;
+            if (dm.heightPixels > 0) rh = dm.heightPixels;
+        } catch (Throwable ignored) {}
+        int maxW = rw * 22 / 100;
+        int maxH = rh * 10 / 100;
+        View cell = null;
+        View cur = label;
+        ViewParent p = label.getParent();
+        for (int i = 0; i < 6 && p instanceof View; i++) {
+            View pv = (View) p;
+            int w = pv.getWidth();
+            int h = pv.getHeight();
+            if (w <= 0 || h <= 0 || w > maxW || h > maxH) break;
+            if (pv.getClass().getName().indexOf("AjxAbsoluteLayout") >= 0) break;
+            cell = pv;
+            cur = pv;
+            p = cur.getParent();
+        }
+        if (cell != null) return cell;
+        cur = label;
+        p = label.getParent();
+        for (int i = 0; i < 5 && p instanceof View; i++) {
+            View pv = (View) p;
+            int w = pv.getWidth();
+            int h = pv.getHeight();
+            if (w <= 0 || h <= 0 || w > maxW || h > maxH) break;
+            CharSequence cd = pv.getContentDescription();
+            if (cd != null && cd.length() > 0) {
+                String cds = cd.toString();
+                if (cds.indexOf(text) >= 0 || text.indexOf(cds) >= 0) return pv;
+            }
+            cur = pv;
+            p = cur.getParent();
+        }
+        return null;
+    }
+    static void hideAjxToolCell(View label, String text) {
+        try {
+            if (label == null || !isHideToolLabel(text)) return;
+            if (!isHomeSubtree(label)) return;
+            View cell = ajxToolCell(label, text);
+            if (cell == null) return;
+            if (cell.getVisibility() == View.GONE && isToolHidden(cell)) {
+                if (label.getVisibility() != View.GONE) label.setVisibility(View.GONE);
+                return;
+            }
+            if (cell.getVisibility() != View.GONE || cell.getWidth() > 0) {
+                sToolSlots.put(cell, new int[]{cell.getLeft(), cell.getTop(),
+                        cell.getWidth(), cell.getHeight()});
+            }
+            cell.setVisibility(View.GONE);
+            cell.setClickable(false);
+            cell.setEnabled(false);
+            if (label.getVisibility() != View.GONE) label.setVisibility(View.GONE);
+            rememberToolHidden(cell);
+            sToolHiddenText.put(cell, text);
+            sToolHiddenLabel.put(cell, new WeakReference<View>(label));
+            if (sToolsHiddenLog < 16) {
+                sToolsHiddenLog++;
+                note("TOOLS_GRID hidden ajx label=" + text);
+            }
+            ViewParent p = cell.getParent();
+            if (p instanceof View) ((View) p).requestLayout();
+        } catch (Throwable ignored) {
+        }
+    }
+    /** Climb from the drawn Label to its clickable cell (width <= 360px,
+     *  height <= 420px) so only one grid cell is hidden. */
+    private static View toolCell(View label) {
+        View cur = label;
+        ViewParent p = cur.getParent();
+        for (int i = 0; i < 4 && p instanceof View; i++) {
+            View pv = (View) p;
+            if (pv.getWidth() > 360 || pv.getHeight() > 420) break;
+            if (pv.isClickable()) return pv;
+            cur = pv;
+            p = cur.getParent();
+        }
+        return cur == label ? null : cur;
+    }
+
+    private static boolean isGridToolLabel(String s) {
+        if (s == null || s.length() == 0 || s.length() > 10) return false;
+        return s.indexOf("更多工具") >= 0 || "更多".equals(s)
+                || s.indexOf("扫街") >= 0 || s.indexOf("秒送") >= 0
+                || s.indexOf("订酒店") >= 0 || s.indexOf("高德出行节") >= 0
+                || s.indexOf("超划算") >= 0 || s.indexOf("代驾") >= 0;
+    }
+
+    /** Combined tool-grid filter for the promo set plus the five individual
+     *  home tools (租车 / 火车票机票 / 景点游玩 / 我的店铺 / 旅游度假). */
+    static boolean isHideToolLabel(String s) {
+        if (s == null || s.length() == 0 || s.length() > 10) return false;
+        if (killToolsGrid() && isGridToolLabel(s)) return true;
+        if (killToolRent() && s.indexOf("租车") >= 0) return true;
+        if (killToolTrain() && s.indexOf("火车票") >= 0) return true;
+        if (killToolScenic() && s.indexOf("景点游玩") >= 0) return true;
+        if (killToolShop() && s.indexOf("我的店铺") >= 0) return true;
+        if (killToolTravel() && s.indexOf("旅游度假") >= 0) return true;
+        return false;
+    }
     private static String collectText(View v, int depth) {
         StringBuilder sb = new StringBuilder();
         collectTextInto(v, depth, sb);
@@ -1131,16 +1615,561 @@ public final class EntryCleaner {
         }
     }
 
+    private static String collectTextDeep(View v, int depth, StringBuilder sb) {
+        try {
+            if (v == null || depth > 24 || sb.length() > 1500) return sb.toString();
+            CharSequence cs = viewText(v);
+            if (cs != null) sb.append(cs).append('|');
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    collectTextDeep(g.getChildAt(i), depth + 1, sb);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return sb.toString();
+    }
+
     private static void restoreToolGrid() {
         if (sToolsHidden.isEmpty()) return;
+        List<View> copy = new ArrayList<View>();
         for (int i = sToolsHidden.size() - 1; i >= 0; i--) {
             View v = sToolsHidden.get(i).get();
-            if (v != null && v.getVisibility() == View.GONE) v.setVisibility(View.VISIBLE);
+            if (v != null) copy.add(v);
         }
         sToolsHidden.clear();
+        sToolSlots.clear();
+        sToolHiddenText.clear();
+        sToolHiddenLabel.clear();
+        for (int i = 0; i < copy.size(); i++) {
+            View v = copy.get(i);
+            v.setVisibility(View.VISIBLE);
+            v.setAlpha(1f);
+            v.setEnabled(true);
+            v.setClickable(true);
+            v.setTranslationX(0f);
+            v.setTranslationY(0f);
+        }
         note("TOOLS_GRID restored");
     }
 
+    /** Restore cells whose individual tool switch was turned off again. */
+    private static void restoreUnfilteredTools() {
+        if (sToolsHidden.isEmpty()) return;
+        boolean changed = false;
+        for (int i = sToolsHidden.size() - 1; i >= 0; i--) {
+            View cell = sToolsHidden.get(i).get();
+            if (cell == null) {
+                sToolsHidden.remove(i);
+                continue;
+            }
+            String text = sToolHiddenText.get(cell);
+            if (text == null || isHideToolLabel(text)) continue;
+            sToolsHidden.remove(i);
+            sToolSlots.remove(cell);
+            sToolHiddenText.remove(cell);
+            WeakReference<View> lr = sToolHiddenLabel.remove(cell);
+            cell.setVisibility(View.VISIBLE);
+            cell.setAlpha(1f);
+            cell.setClickable(true);
+            cell.setEnabled(true);
+            cell.setTranslationX(0f);
+            cell.setTranslationY(0f);
+            View lab = lr == null ? null : lr.get();
+            if (lab != null && lab.getVisibility() == View.GONE) {
+                lab.setVisibility(View.VISIBLE);
+            }
+            changed = true;
+            note("TOOLS_GRID restored label=" + text);
+        }
+        if (changed) {
+            View first = sToolsHidden.isEmpty() ? null : sToolsHidden.get(0).get();
+            if (first != null && first.getParent() instanceof View) {
+                ((View) first.getParent()).requestLayout();
+            }
+        }
+    }
+
+    private static void rememberToolHidden(View cell) {
+        for (int i = 0; i < sToolsHidden.size(); i++) {
+            if (sToolsHidden.get(i).get() == cell) return;
+        }
+        sToolsHidden.add(new WeakReference<View>(cell));
+    }
+
+    private static boolean isToolHidden(View v) {
+        for (int i = 0; i < sToolsHidden.size(); i++) {
+            if (sToolsHidden.get(i).get() == v) return true;
+        }
+        return false;
+    }
+
+    /** Fill the gaps left by hidden cells: visible grid cells slide to the
+     *  earliest slots in row-major order (translation only; layouts stay). */
+    private static void reflowToolGrid() {
+        try {
+            if (sToolsHidden.isEmpty()) return;
+            List<ViewGroup> done = new ArrayList<ViewGroup>();
+            for (int i = 0; i < sToolsHidden.size(); i++) {
+                View hidden = sToolsHidden.get(i).get();
+                if (hidden == null) continue;
+                ViewParent p = hidden.getParent();
+                for (int lvl = 0; lvl < 3 && p instanceof ViewGroup; lvl++) {
+                    ViewGroup g = (ViewGroup) p;
+                    if (g.getChildCount() >= 3) {
+                        if (!done.contains(g)) {
+                            done.add(g);
+                            reflowContainer(g);
+                        }
+                        break;
+                    }
+                    p = g.getParent();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void reflowContainer(ViewGroup g) {
+        int n = g.getChildCount();
+        if (n < 3) return;
+        List<View> slots = new ArrayList<View>();
+        for (int i = 0; i < n; i++) {
+            View c = g.getChildAt(i);
+            if (c.getWidth() > 0 && c.getHeight() > 0) slots.add(c);
+        }
+        if (slots.size() < 3) return;
+        for (int i = 1; i < slots.size(); i++) {
+            View v = slots.get(i);
+            int vt = slotTop(v), vl = slotLeft(v);
+            int j = i - 1;
+            while (j >= 0) {
+                View w = slots.get(j);
+                int wt = slotTop(w), wl = slotLeft(w);
+                if (wt < vt || (wt == vt && wl <= vl)) break;
+                slots.set(j + 1, w);
+                j--;
+            }
+            slots.set(j + 1, v);
+        }
+        List<View> vis = new ArrayList<View>();
+        for (int i = 0; i < slots.size(); i++) {
+            View c = slots.get(i);
+            if (c.getVisibility() != View.GONE) vis.add(c);
+        }
+        if (vis.size() == slots.size()) {
+            for (int i = 0; i < vis.size(); i++) {
+                View c = vis.get(i);
+                if (c.getTranslationX() != 0f) c.setTranslationX(0f);
+                if (c.getTranslationY() != 0f) c.setTranslationY(0f);
+            }
+            return;
+        }
+        for (int i = 0; i < vis.size(); i++) {
+            View c = vis.get(i);
+            View slot = slots.get(i);
+            c.setTranslationX(slotLeft(slot) - slotLeft(c));
+            c.setTranslationY(slotTop(slot) - slotTop(c));
+        }
+    }
+
+    private static int slotLeft(View v) {
+        int[] sl = sToolSlots.get(v);
+        return sl != null ? sl[0] : v.getLeft();
+    }
+
+    private static int slotTop(View v) {
+        int[] sl = sToolSlots.get(v);
+        return sl != null ? sl[1] : v.getTop();
+    }
+
+    /** Keep hidden grid cells hidden when the host flips them back to VISIBLE. */
+    static final class ViewVisibilityHook extends XC_MethodHook {
+        @Override
+        protected void afterHookedMethod(MethodHookParam p) {
+            try {
+                if (sToolsHidden.isEmpty()) return;
+                if (!(p.thisObject instanceof View)) return;
+                View v = (View) p.thisObject;
+                if (v.getVisibility() == View.GONE) return;
+                for (int i = 0; i < sToolsHidden.size(); i++) {
+                    if (sToolsHidden.get(i).get() == v) {
+                        v.setVisibility(View.GONE);
+                        return;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+
+    /** Close the gap left by hidden feed cards: following list children slide
+     *  up by the recorded height of each hidden block. Translation only. */
+    private static void reflowPromoList(View v) {
+        try {
+            if (v == null) return;
+            if (v.getClass().getSimpleName().indexOf("AjxList2") >= 0
+                    && v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                boolean anyHidden = false;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    if (isFeedHidden(g.getChildAt(i))) {
+                        anyHidden = true;
+                        break;
+                    }
+                }
+                if (!anyHidden) return;
+                int shift = 0;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View c = g.getChildAt(i);
+                    if (isFeedHidden(c) || c.getVisibility() == View.GONE) {
+                        Integer h = sFeedHeight.get(c);
+                        shift += (h != null ? h.intValue() : c.getHeight());
+                        if (c.getTranslationY() != 0f) c.setTranslationY(0f);
+                    } else {
+                        float target = -shift;
+                        if (c.getTranslationY() != target) c.setTranslationY(target);
+                    }
+                }
+                return;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    reflowPromoList(g.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Walk any AjxList2 container (home feed, 我的 page, ...) and hide the
+     *  direct card block whose text is 猜你喜欢 / 达人任务. */
+    private static void scanPromoList(View v) {
+        try {
+            if (v == null) return;
+            String cn = v.getClass().getSimpleName();
+            if (cn.indexOf("AjxList2") >= 0 && v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                boolean mineList = isMineList(g);
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View c = g.getChildAt(i);
+                    if (c == null || c.getVisibility() == View.GONE || isFeedHidden(c)) {
+                        continue;
+                    }
+                    String t = collectTextDeep(c, 0, new StringBuilder());
+                    if (t.length() == 0 || t.length() > 1500) {
+                        // 我的页局面广告卡（水豚噜噜全景地图 首发上线）文字由
+                        // AJX 图片/自定义绘制呈现，取不到文本：按整宽横幅几何
+                        // + 可点击子容器识别。
+                        if (mineList && t.length() == 0 && killMineLuluPromo()
+                                && c.getWidth() >= g.getWidth() * 9 / 10
+                                && c.getHeight() >= 250 && c.getHeight() <= 460
+                                && hasClickableDeep(c, 0) && bannerAnchor(g, i)) {
+                            hideFeedCard(c, "噜噜全景广告");
+                        }
+                        continue;
+                    }
+                    boolean talent = killTalentCards() && (t.indexOf("达人任务") >= 0
+                            || t.indexOf("去达人") >= 0);
+                    boolean guess = killGuessCards() && t.indexOf("猜你喜欢") >= 0;
+                    boolean activity = killActivityCards()
+                            && (t.indexOf("啾啾环游记") >= 0 || t.indexOf("天天领现金") >= 0
+                            || t.indexOf("高德超划算") >= 0 || t.indexOf("逛冬日去处") >= 0);
+                    boolean orders = mineList && killMineOrders() && t.indexOf("订单") >= 0
+                            && t.indexOf("收藏") >= 0 && t.indexOf("待评价") >= 0;
+                    boolean lulu = mineList && killMineLuluPromo()
+                            && (t.indexOf("首发上线") >= 0 || t.indexOf("抢先玩") >= 0);
+                    if (activity) {
+                        hideFeedCard(c, "活动推广卡片");
+                    } else if (orders) {
+                        hideFeedCard(c, "订单收藏待评价");
+                    } else if (lulu) {
+                        hideFeedCard(c, "噜噜全景广告");
+                    } else if (talent || guess) {
+                        hideFeedCard(c, talent ? "达人卡片" : "猜你喜欢");
+                    }
+                }
+                return;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    scanPromoList(g.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Feed promo cards: 猜你喜欢 (kill_feed) and 达人任务 / 去达人 (kill_talent_cards). */
+    private static void scanPromoCards(View v, View root, int rw, int rh) {
+        try {
+            if (v == null || isHiddenByUs(v)) return;
+            boolean guess = killGuessCards();
+            boolean talent = killTalentCards();
+            CharSequence cs = viewText(v);
+            if (cs != null) {
+                String t = cs.toString().trim();
+                if (t.length() > 0 && t.length() <= 40) {
+                    boolean hit = (guess && t.indexOf("猜你喜欢") >= 0)
+                            || (talent && (t.indexOf("达人任务") >= 0
+                            || "去达人".equals(t) || t.indexOf("达人中心") >= 0
+                            || "达人探店".equals(t)));
+                    if (hit) {
+                        View card = feedCardOf(v, root, rw, rh);
+                        if (card != null) hideFeedCard(card, t);
+                    }
+                }
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    scanPromoCards(g.getChildAt(i), root, rw, rh);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static View feedCardOf(View leaf, View root, int rw, int rh) {
+        View cur = leaf;
+        ViewParent p = cur.getParent();
+        for (int i = 0; i < 14 && p instanceof View; i++) {
+            View pv = (View) p;
+            if (pv == root) break;
+            String cn = pv.getClass().getSimpleName();
+            if (cn.endsWith("AjxList2") || "PullToRefreshList".equals(cn)) {
+                return cur;
+            }
+            cur = pv;
+            p = cur.getParent();
+        }
+        if (cur != leaf) {
+            if (cur.getWidth() > 0 && cur.getWidth() <= rw * 92 / 100) return cur;
+        }
+        View c = cardAncestor(leaf, root, rw, rh);
+        return c != null && c != leaf ? c : null;
+    }
+
+    private static void hideFeedCard(View card, String why) {
+        if (card == null || isFeedHidden(card)) return;
+        if (card.getVisibility() != View.GONE) {
+            int hh = card.getHeight();
+            if (hh > 0) sFeedHeight.put(card, Integer.valueOf(hh));
+            card.setVisibility(View.GONE);
+            sFeedHidden.add(new WeakReference<View>(card));
+            if (sFeedHiddenLog < 12) {
+                sFeedHiddenLog++;
+                note("ENTRY_CLEANER feed card hidden why=" + why
+                        + " cls=" + card.getClass().getSimpleName()
+                        + " " + card.getWidth() + "x" + card.getHeight());
+            }
+            ViewParent p = card.getParent();
+            if (p instanceof View) ((View) p).requestLayout();
+        }
+    }
+
+    private static boolean isFeedHidden(View v) {
+        for (int i = 0; i < sFeedHidden.size(); i++) {
+            if (sFeedHidden.get(i).get() == v) return true;
+        }
+        return false;
+    }
+
+    private static void restoreFeedCards() {
+        if (sFeedHidden.isEmpty()) return;
+        for (int i = sFeedHidden.size() - 1; i >= 0; i--) {
+            View x = sFeedHidden.get(i).get();
+            if (x != null) {
+                if (x.getVisibility() == View.GONE) x.setVisibility(View.VISIBLE);
+                x.setTranslationY(0f);
+            }
+        }
+        sFeedHidden.clear();
+        sFeedHeight.clear();
+        restoreFeedListHeights();
+        note("ENTRY_CLEANER feed cards restored");
+    }
+
+    /** The 噜噜 banner sits between the 订单行 and the 达人任务 card. Text for
+     *  other cards may not be bound yet on the first layout pass, so only treat
+     *  an empty-text banner as 噜噜 when that neighbour anchor is already bound. */
+    private static boolean bannerAnchor(ViewGroup g, int idx) {
+        try {
+            if (idx > 0) {
+                String p = collectTextDeep(g.getChildAt(idx - 1), 0, new StringBuilder());
+                if (p.indexOf("订单") >= 0 && p.indexOf("待评价") >= 0) return true;
+            }
+            if (idx + 1 < g.getChildCount()) {
+                String n = collectTextDeep(g.getChildAt(idx + 1), 0, new StringBuilder());
+                if (n.indexOf("达人任务") >= 0 || n.indexOf("去达人") >= 0) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 我的 page list: carries the 我的语音包 / 我的车 / 年度出行报告 cards. */
+    private static boolean isMineList(ViewGroup g) {
+        try {
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View c = g.getChildAt(i);
+                if (c == null || c.getVisibility() == View.GONE) continue;
+                String t = collectTextDeep(c, 0, new StringBuilder());
+                if (t.indexOf("我的语音包") >= 0 || t.indexOf("我的车") >= 0
+                        || t.indexOf("年度出行报告") >= 0) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean hasClickableDeep(View v, int depth) {
+        try {
+            if (v == null || depth > 8) return false;
+            if (depth > 0 && v.isClickable()) return true;
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    if (hasClickableDeep(g.getChildAt(i), depth + 1)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static final java.util.WeakHashMap<View, android.graphics.drawable.Drawable> sMineClipBg =
+            new java.util.WeakHashMap<View, android.graphics.drawable.Drawable>();
+
+    /** Shrink non-home AjxList2 lists whose cards were hidden so the leftover
+     *  white block disappears (the home list has its own collapse path). */
+    private static void shrinkPromoList(View v) {
+        try {
+            if (v == null) return;
+            if (v.getClass().getSimpleName().indexOf("AjxList2") >= 0
+                    && v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                if (isHomeSubtree(g)) return;
+                boolean anyHidden = false;
+                int visBottom = 0;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View c = g.getChildAt(i);
+                    if (isFeedHidden(c)) {
+                        anyHidden = true;
+                        continue;
+                    }
+                    if (c.getVisibility() == View.GONE) continue;
+                    int bottom = c.getBottom() + Math.round(c.getTranslationY());
+                    if (bottom > visBottom) visBottom = bottom;
+                }
+                if (!anyHidden || visBottom <= 0) return;
+                ViewGroup.LayoutParams lp = g.getLayoutParams();
+                if (lp == null || lp.height < 0) return;
+                int target = visBottom + 24;
+                if (lp.height <= target + 24) return;
+                if (!sFeedListH.containsKey(g)) {
+                    sFeedListH.put(g, Integer.valueOf(lp.height));
+                }
+                int old = lp.height;
+                lp.height = target;
+                g.setLayoutParams(lp);
+                g.requestLayout();
+                clipMineContainer(g, target);
+                if (sFeedListLog < 8) {
+                    sFeedListLog++;
+                    note("ENTRY_CLEANER promo list shrunk " + old + " -> " + target);
+                }
+                return;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    shrinkPromoList(g.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Trim the page's opaque white backdrop below the last visible card so
+     *  the hidden-card block does not stay as a white gap. */
+    private static void clipMineContainer(ViewGroup list, int listHeight) {
+        try {
+            View parent = list;
+            View container = null;
+            for (int i = 0; i < 4 && parent.getParent() instanceof View; i++) {
+                parent = (View) parent.getParent();
+                if (parent.getBackground() != null) {
+                    container = parent;
+                    break;
+                }
+            }
+            if (container == null) return;
+            int ch = container.getHeight();
+            if (ch <= 0) return;
+            int bottom = 0;
+            View q = list;
+            while (q != null && q != container) {
+                bottom += q.getTop();
+                q = q.getParent() instanceof View ? (View) q.getParent() : null;
+            }
+            bottom += listHeight + 40;
+            android.graphics.drawable.Drawable bg = container.getBackground();
+            android.graphics.drawable.ClipDrawable clip;
+            if (bg instanceof android.graphics.drawable.ClipDrawable) {
+                clip = (android.graphics.drawable.ClipDrawable) bg;
+            } else {
+                if (!sMineClipBg.containsKey(container)) sMineClipBg.put(container, bg);
+                clip = new android.graphics.drawable.ClipDrawable(bg,
+                        android.view.Gravity.TOP,
+                        android.graphics.drawable.ClipDrawable.VERTICAL);
+                container.setBackground(clip);
+            }
+            int lvl = Math.max(1200, Math.min(10000, 10000 * bottom / ch));
+            if (clip.getLevel() != lvl) clip.setLevel(lvl);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void restoreMineClips() {
+        if (sMineClipBg.isEmpty()) return;
+        for (java.util.Map.Entry<View, android.graphics.drawable.Drawable> e : sMineClipBg.entrySet()) {
+            View v = e.getKey();
+            if (v != null && e.getValue() != null) {
+                try {
+                    v.setBackground(e.getValue());
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        sMineClipBg.clear();
+    }
+
+    private static void restoreFeedListHeights() {
+        restoreMineClips();
+        if (sFeedListH.isEmpty()) return;
+        for (java.util.Map.Entry<ViewGroup, Integer> e : sFeedListH.entrySet()) {
+            ViewGroup g = e.getKey();
+            Integer h = e.getValue();
+            if (g == null || h == null) continue;
+            try {
+                ViewGroup.LayoutParams lp = g.getLayoutParams();
+                if (lp != null && lp.height != h.intValue()) {
+                    lp.height = h.intValue();
+                    g.setLayoutParams(lp);
+                    g.requestLayout();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        sFeedListH.clear();
+    }
     /**
      * Before AJX binds the home feed, AjxList2 renders a full-width placeholder
      * (1200x908 at y=579) whose rounded card slots flash on launch. Only scan
@@ -1525,6 +2554,105 @@ public final class EntryCleaner {
         }
     }
 
+    /** Trim the home slide-panel backdrop to the bottom of its visible
+     *  content so hidden cards / tool cells never leave a white gap. */
+    private static void collapseBlankPanel(View home) {
+        try {
+            ViewGroup list = findHomeList(home);
+            if (list == null) return;
+            View panel = findSlidePanel(list);
+            if (panel == null) return;
+            int ph = panel.getHeight();
+            if (ph <= 0) return;
+            int[] ploc = new int[2];
+            panel.getLocationOnScreen(ploc);
+            int bottom = contentBottomScreen(list);
+            if (bottom <= ploc[1]) return;
+            int clipH = bottom - ploc[1] + Math.max(24, ph / 40);
+            int pct = Math.max(1200, Math.min(10000, 10000 * clipH / ph));
+            android.graphics.drawable.Drawable bg = panel.getBackground();
+            android.graphics.drawable.ClipDrawable clip;
+            if (bg instanceof android.graphics.drawable.ClipDrawable) {
+                clip = (android.graphics.drawable.ClipDrawable) bg;
+            } else {
+                if (bg == null) return;
+                if (sBlankPanel == null || sBlankPanel.get() != panel) {
+                    sBlankPanelBg = bg;
+                    sBlankPanel = new WeakReference<View>(panel);
+                }
+                clip = new android.graphics.drawable.ClipDrawable(bg,
+                        android.view.Gravity.TOP,
+                        android.graphics.drawable.ClipDrawable.VERTICAL);
+                panel.setBackground(clip);
+            }
+            if (clip.getLevel() != pct) clip.setLevel(pct);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void restoreBlankPanel() {
+        try {
+            if (sBlankPanel == null) return;
+            View panel = sBlankPanel.get();
+            if (panel != null && sBlankPanelBg != null
+                    && panel.getBackground() instanceof android.graphics.drawable.ClipDrawable) {
+                panel.setBackground(sBlankPanelBg);
+            }
+        } catch (Throwable ignored) {
+        }
+        sBlankPanel = null;
+        sBlankPanelBg = null;
+    }
+
+    private static ViewGroup findHomeList(View home) {
+        if (home == null) return null;
+        if (home instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) home;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View c = g.getChildAt(i);
+                if (c == null) continue;
+                String cn = c.getClass().getSimpleName();
+                if (cn.indexOf("AjxList2") >= 0) return (ViewGroup) c;
+                ViewGroup r = c instanceof ViewGroup ? findHomeList(c) : null;
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static View findSlidePanel(View list) {
+        ViewParent p = list.getParent();
+        for (int i = 0; i < 20 && p instanceof View; i++, p = p.getParent()) {
+            View pv = (View) p;
+            String cn = pv.getClass().getSimpleName();
+            if ("RoundRectRelativeLayout".equals(cn)) return pv;
+        }
+        return null;
+    }
+
+    /** Bottom edge (screen coords) of the lowest visible leaf under v. */
+    private static int contentBottomScreen(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return 0;
+        int max = 0;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View c = g.getChildAt(i);
+                if (c == null || c.getVisibility() != View.VISIBLE) continue;
+                if (c instanceof ViewGroup) {
+                    int cb = contentBottomScreen(c);
+                    if (cb > max) max = cb;
+                } else if (c.getWidth() > 0 && c.getHeight() > 0) {
+                    int[] loc = new int[2];
+                    c.getLocationOnScreen(loc);
+                    int b = loc[1] + c.getHeight();
+                    if (b > max) max = b;
+                }
+            }
+        }
+        return max;
+    }
+
     private static void restoreSaojie() {
         for (int i = sPlaceholderHidden.size() - 1; i >= 0; i--) {
             View p = sPlaceholderHidden.get(i).get();
@@ -1562,34 +2690,7 @@ public final class EntryCleaner {
         note("ENTRY_CLEANER saojie restored");
     }
 
-    private static View findExploreLabelView(View v) {
-        if (v instanceof TextView) {
-            CharSequence t = ((TextView) v).getText();
-            if (t != null && "探索".equals(t.toString().trim())) return v;
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                View found = findExploreLabelView(g.getChildAt(i));
-                if (found != null) return found;
-            }
-        }
-        return null;
-    }
 
-    private static boolean hasExploreLabel(View v) {
-        if (v instanceof TextView) {
-            CharSequence t = ((TextView) v).getText();
-            if (t != null && "探索".equals(t.toString().trim())) return true;
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                if (hasExploreLabel(g.getChildAt(i))) return true;
-            }
-        }
-        return false;
-    }
 
     /** True when the Activity's decor currently hosts the home page subtree. */
     private static boolean hasHomeDecor(Activity a) {
@@ -1630,10 +2731,149 @@ public final class EntryCleaner {
         return null;
     }
 
+    private static boolean isHomeShown(Activity a) {
+        try {
+            if (a == null || a.isFinishing() || a.getWindow() == null) return false;
+            View decor = a.getWindow().getDecorView();
+            View home = findHomeRoot(decor);
+            return home != null && home.isShown();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static List<Activity> allActivities() {
+        List<Activity> out = new ArrayList<Activity>();
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object thr = at.getMethod("currentActivityThread").invoke(null);
+            Field f = at.getDeclaredField("mActivities");
+            f.setAccessible(true);
+            Map<?, ?> acts = (Map<?, ?>) f.get(thr);
+            if (acts != null) {
+                for (Object rec : acts.values()) {
+                    try {
+                        Field af = rec.getClass().getDeclaredField("activity");
+                        af.setAccessible(true);
+                        Object a = af.get(rec);
+                        if (a instanceof Activity && !((Activity) a).isFinishing()) {
+                            out.add((Activity) a);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        for (int i = 0; i < sSeenActs.size(); i++) {
+            Activity a = sSeenActs.get(i).get();
+            if (a != null && !a.isFinishing() && !out.contains(a)) out.add(a);
+        }
+        return out;
+    }
+
+    /** Pick the live Activity whose decor currently hosts a shown home root. */
+    private static Activity pickHomeActivity() {
+        List<Activity> acts = allActivities();
+        Activity fallback = null;
+        for (int i = 0; i < acts.size(); i++) {
+            Activity a = acts.get(i);
+            try {
+                if (a == null || a.getWindow() == null) continue;
+                View decor = a.getWindow().getDecorView();
+                View root = findHomeRoot(decor);
+                if (root != null && root.isShown()) return a;
+                if (root != null && fallback == null) fallback = a;
+            } catch (Throwable ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    /** Live diagnostic: inspect every window root independent of sLastActivity. */
+
+
+
+
+    /** Event-driven tool grid filter: ToolboxPanelV3 builds each cell by
+     *  calling Label#setText, so hide the cell as soon as a target label is
+     *  set, regardless of which home instance is visible. */
+    static final class ToolLabelHook extends XC_MethodHook {
+        @Override
+        protected void afterHookedMethod(MethodHookParam p) {
+            try {
+                if (!anyToolFilter()) return;
+                if (!(p.thisObject instanceof View)) return;
+                if (p.args == null || p.args.length < 1 || !(p.args[0] instanceof String)) {
+                    return;
+                }
+                String text = (String) p.args[0];
+                if (!isHideToolLabel(text)) return;
+                View lv = (View) p.thisObject;
+                lv.post(new ToolLabelHider(lv, text));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static final class ToolLabelHider implements Runnable {
+        private final WeakReference<View> label;
+        private final String text;
+
+        ToolLabelHider(View v, String t) {
+            label = new WeakReference<View>(v);
+            text = t;
+        }
+
+        @Override
+        public void run() {
+            try {
+                if (!anyToolFilter()) return;
+                View v = label.get();
+                if (v == null) return;
+                hideToolCell(v, text);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private static void note(String msg) {
         try {
             XposedBridge.log("AmapSkinLab: " + msg);
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** Capture every resumed Activity (including SplashActivity, whose
+     *  onResume is inherited and cannot be hooked on the subclass itself).
+     *  The host draws the home page inside SplashActivity's window while
+     *  ActivityThread.mActivities only lists an internal NewMapActivity. */
+    static final class ResumeHook extends XC_MethodHook {
+        @Override
+        protected void afterHookedMethod(MethodHookParam p) {
+            try {
+                if (p.args == null || p.args.length < 1) return;
+                if (!(p.args[0] instanceof Activity)) return;
+                Activity a = (Activity) p.args[0];
+                if (a.isFinishing()) return;
+                sLastActivity = a;
+                boolean known = false;
+                for (int i = sSeenActs.size() - 1; i >= 0; i--) {
+                    Activity old = sSeenActs.get(i).get();
+                    if (old == null) {
+                        sSeenActs.remove(i);
+                    } else if (old == a) {
+                        known = true;
+                    }
+                }
+                if (!known) sSeenActs.add(new WeakReference<Activity>(a));
+                if (sResumeLog < 12) {
+                    sResumeLog++;
+                    note("ENTRY_CLEANER resumed " + a.getClass().getName());
+                }
+                postDecorSync(120);
+            } catch (Throwable ignored) {
+            }
         }
     }
 

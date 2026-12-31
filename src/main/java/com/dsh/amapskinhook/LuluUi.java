@@ -90,17 +90,33 @@ public final class LuluUi {
         {"\uD83D\uDCAC", "地图运营气泡", "实验性：拦截 hint / marquee，可能影响正常提示", "kill_bubble", "0"},
         {"\u2699\uFE0F", "预置资源种子", "免逛商城直接注入噜噜套装，重启后自动补种", "seed", "1"},
         {"\uD83D\uDCCB", "调试日志", "写 .amap_skin_lsp.log 与 logcat，便于排查", "debug_log", "0"},
-        {"\uD83D\uDCB5", "去借钱与钱包卡券", "剪枝借钱 / 贷款 / 钱包 / 卡券 / 打车金 等运营入口", "kill_wallet", "1"},
-        {"\uD83D\uDC65", "去关注与好友", "剪枝关注 / 好友 / 粉丝 等社交入口数据", "kill_follow", "1"},
-        {"\uD83D\uDCF0", "去猜你喜欢", "剪枝「猜你喜欢」信息流标题与内容块", "kill_feed", "1"},
-        {"\uD83C\uDFAE", "去游戏中心", "剪枝游戏中心 / 小游戏 / 游戏推荐 入口", "kill_game", "1"},
+        {"\u26A1", "导航帧率解锁", "仅导航态解除引擎限频（默认 60 帧），不影响非导航页面", "frame_rate_unlock", "1"},
+        {"\uD83D\uDEE1", "帧率 EGL 守护", "导航中 getAdviseFPS 返回目标帧率、阻断自动掉帧、非主线程渲染节流（默认开，与导航帧率解锁联动）", "fps_egl_guard", "1"}
+    };
+
+    // 首页净化开关（净化页）
+    private static final String[][] CLEAN_SWITCHES = {
+        {"\uD83D\uDCD0", "精简首页工具网格", "隐藏「更多工具 / 超划算 / 代驾 / 高德扫街 / 秒送 / 订酒店 / 高德出行节」工具格，保留导航刚需入口", "kill_tools_grid", "1"},
+        {"\uD83D\uDE97", "去租车", "隐藏首页工具网格「租车」入口（可单独关闭恢复显示）", "kill_tool_rent", "1"},
+        {"\uD83D\uDE86", "去火车票机票", "隐藏首页工具网格「火车票机票」入口（可单独关闭恢复显示）", "kill_tool_train", "1"},
+        {"\uD83C\uDFDF", "去景点游玩", "隐藏首页工具网格「景点游玩」入口（可单独关闭恢复显示）", "kill_tool_scenic", "1"},
+        {"\uD83C\uDFEA", "去我的店铺", "隐藏首页工具网格「我的店铺」入口（可单独关闭恢复显示）", "kill_tool_shop", "1"},
+        {"\uD83E\uDDF3", "去旅游度假", "隐藏首页工具网格「旅游度假」入口（可单独关闭恢复显示）", "kill_tool_travel", "1"},
+        {"\uD83D\uDCF0", "去猜你喜欢卡片", "清理首页「猜你喜欢」推荐卡片（信息流与视图双通道）", "kill_feed", "1"},
+        {"\uD83C\uDFAC", "去达人卡片", "隐藏「达人任务 / 去达人」推广卡片（信息流与视图双通道）", "kill_talent_cards", "1"},
+        {"\uD83C\uDF88", "去活动推广卡片", "隐藏「啾啾环游记 / 天天领现金 / 高德超划算 / 逛冬日去处」等运营活动小卡", "kill_activity_cards", "1"},
+        {"\uD83D\uDCCB", "去订单收藏待评价", "隐藏「我的」页订单 / 收藏 / 待评价 / 高德运动 / 家人地图 功能入口行", "kill_mine_orders", "1"},
+        {"\uD83C\uDFA1", "去噜噜全景广告", "隐藏「我的」页「水豚噜噜全景地图 首发上线」推荐广告卡", "kill_mine_lulu_promo", "1"},
         {"\uD83C\uDFC6", "去除扫街榜", "剪枝首页「高德扫街榜」入口与榜单推荐", "kill_saojie", "1"},
         {"\uD83E\uDDED", "去除探索", "剪枝底部「探索」标签与探索信息流入口", "kill_explore", "1"},
-        {"\u26A1", "导航帧率解锁", "仅导航态解除引擎限频（默认 60 帧），不影响非导航页面", "frame_rate_unlock", "1"},
-        {"\uD83D\uDEE1", "帧率 EGL 守护", "导航中 getAdviseFPS 返回目标帧率、阻断自动掉帧、非主线程渲染节流（默认开，与导航帧率解锁联动）", "fps_egl_guard", "1"},
+        {"\uD83C\uDF99", "去长按说话标签", "隐藏底部导航栏「长按说话」语音标签", "kill_tab_voice", "1"},
+        {"\uD83D\uDE95", "去打车标签", "隐藏底部导航栏「打车」标签", "kill_tab_taxi", "1"},
+        {"\u2B1C", "去除空白区域", "工具格隐藏后自动前移补位，收缩多余空白", "kill_blank_space", "1"},
         {"\uD83D\uDEAB", "拦截阿里妈妈开屏", "关闭阿里妈妈开屏广告请求通道（默认与开屏总开关一致，可单独关闭）", "kill_splash_alimama", "1"},
         {"\uD83D\uDD0D", "清理搜索热词与打车卡", "搜索栏热词替换为默认提示，信息流 / 地图打车推广卡移除", "kill_promo_cards", "1"},
-        {"\uD83D\uDCD0", "精简首页工具网格", "隐藏「更多工具 / 高德扫街 / 秒送 / 订酒店 / 高德出行节」工具格，保留导航刚需入口", "kill_tools_grid", "1"}
+        {"\uD83D\uDCB5", "去借钱与钱包卡券", "剪枝借钱 / 贷款 / 钱包 / 卡券 / 打车金 等运营入口", "kill_wallet", "1"},
+        {"\uD83D\uDC65", "去关注与好友", "剪枝关注 / 好友 / 粉丝 等社交入口数据", "kill_follow", "1"},
+        {"\uD83C\uDFAE", "去游戏中心", "剪枝游戏中心 / 小游戏 / 游戏推荐 入口", "kill_game", "1"}
     };
 
     // key, label, default("1"/"0") -- used by the runtime diagnostics card and reset.
@@ -123,20 +139,35 @@ public final class LuluUi {
         {"fps_egl_guard", "\u5e27\u7387 EGL \u5b88\u62a4", "1"},
         {"kill_splash_alimama", "\u963b\u65ad\u963f\u91cc\u5988\u5988\u5f00\u5c4f", "1"},
         {"kill_promo_cards", "\u6e05\u7406\u70ed\u8bcd\u4e0e\u6253\u8f66\u5361", "1"},
-        {"kill_tools_grid", "\u7cbe\u7b80\u5de5\u5177\u7f51\u683c", "1"}
+        {"kill_tools_grid", "\u7cbe\u7b80\u5de5\u5177\u7f51\u683c", "1"},
+        {"kill_tool_rent", "\u53bb\u79df\u8f66", "1"},
+        {"kill_tool_train", "\u53bb\u706b\u8f66\u7968\u673a\u7968", "1"},
+        {"kill_tool_scenic", "\u53bb\u666f\u70b9\u6e38\u73a9", "1"},
+        {"kill_tool_shop", "\u53bb\u6211\u7684\u5e97\u94fa", "1"},
+        {"kill_tool_travel", "\u53bb\u65c5\u6e38\u5ea6\u5047", "1"},
+        {"kill_talent_cards", "\u53bb\u8fbe\u4eba\u5361\u7247", "1"},
+        {"kill_tab_voice", "\u53bb\u957f\u6309\u8bf4\u8bdd\u6807\u7b7e", "1"},
+        {"kill_tab_taxi", "\u53bb\u6253\u8f66\u6807\u7b7e", "1"},
+        {"kill_blank_space", "\u53bb\u9664\u7a7a\u767d\u533a\u57df", "1"},
+        {"kill_activity_cards", "\u53bb\u6d3b\u52a8\u63a8\u5e7f\u5361\u7247", "1"},
+        {"kill_mine_orders", "\u53bb\u8ba2\u5355\u6536\u85cf\u5f85\u8bc4\u4ef7", "1"},
+        {"kill_mine_lulu_promo", "\u53bb\u5655\u5655\u5168\u666f\u5e7f\u544a", "1"}
     };
 
     private static final String[] BOOL_KEYS = {
         "skin_enable", "seed", "keep_skin", "kill_splash", "kill_ops_feed", "kill_bubble",
         "kill_wallet", "kill_follow", "kill_feed", "kill_game", "kill_saojie",
         "kill_explore", "debug_log", "frame_rate_unlock", "fps_egl_guard",
-        "kill_splash_alimama", "kill_promo_cards", "kill_tools_grid"
+        "kill_splash_alimama", "kill_promo_cards", "kill_tools_grid",
+        "kill_talent_cards", "kill_tab_voice", "kill_tab_taxi", "kill_blank_space",
+        "kill_activity_cards", "kill_tool_rent", "kill_tool_train", "kill_tool_scenic",
+        "kill_tool_shop", "kill_tool_travel", "kill_mine_orders", "kill_mine_lulu_promo"
     };
 
     private static final String GUIDE =
         "高德噜噜增强版 · 使用说明\n\n"
         + "【零、页面导航】\n"
-        + "底部三个标签：首页（功能开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 酷安 @JARVISChenge 作者主页 / 加入我们 QQ 群 / 公益免费声明 / 检查更新 / 关于与免责声明 / 版本信息）。\n"
+        + "底部四个标签：首页（核心功能开关）、净化（首页清理开关）、扩展（使用说明 / 运行环境 / 隐藏图标 / 打开高德）、我的（赞赏作者 / 酷安 @JARVISChenge 作者主页 / 加入我们 QQ 群 / 公益免费声明 / 检查更新 / 关于与免责声明 / 版本信息）。\n"
         + "首次打开会显示公益免费声明：本模块为公益免费开发，如果你是买来的，请立即举报投诉+退款。\n"
         + "「检查更新」联动 GitHub Releases，自动/手动检查新版本并提供官方下载直链。\n"
         + "点击条目进入独立子页面，顶部左侧「‹ 返回」或系统返回键回到上一级。\n\n"
@@ -165,7 +196,19 @@ public final class LuluUi {
         + "fps_egl_guard 帧率 EGL 守护（默认开；导航中 getAdviseFPS 返回目标帧率、阻断 OnEGLAutoDropFrame 自动掉帧、非主线程 OnEGLRenderFrame 渲染节流，仅导航态生效）\n"
         + "kill_splash_alimama 拦截阿里妈妈开屏（默认与 kill_splash 开屏开关一致，可单独关闭）\n"
         + "kill_promo_cards 搜索热词替换为默认提示 + 信息流打车推广卡清理（默认开）\n"
-        + "kill_tools_grid 精简首页工具网格，隐藏更多工具 / 高德扫街 / 秒送 / 订酒店 / 高德出行节（默认开）\n"
+        + "kill_tools_grid 精简首页工具网格，隐藏更多工具 / 超划算 / 代驾 / 高德扫街 / 秒送 / 订酒店 / 高德出行节（默认开）\n"
+        + "kill_tool_rent 去租车：隐藏首页工具网格「租车」入口（默认开，可单独关闭恢复）\n"
+        + "kill_tool_train 去火车票机票：隐藏首页工具网格「火车票机票」入口（默认开，可单独关闭恢复）\n"
+        + "kill_tool_scenic 去景点游玩：隐藏首页工具网格「景点游玩」入口（默认开，可单独关闭恢复）\n"
+        + "kill_tool_shop 去我的店铺：隐藏首页工具网格「我的店铺」入口（默认开，可单独关闭恢复）\n"
+        + "kill_tool_travel 去旅游度假：隐藏首页工具网格「旅游度假」入口（默认开，可单独关闭恢复）\n"
+        + "kill_mine_orders 去订单收藏待评价：隐藏「我的」页订单 / 收藏 / 待评价 / 高德运动 / 家人地图 功能行（默认开）\n"
+        + "kill_mine_lulu_promo 去噜噜全景广告：隐藏「我的」页「水豚噜噜全景地图 首发上线」推荐广告卡（默认开）\n"
+        + "kill_talent_cards 去达人卡片：隐藏首页「达人任务 / 去达人」推广卡片（默认开）\n"
+        + "kill_tab_voice 去底部「长按说话」标签（默认开）\n"
+        + "kill_tab_taxi 去底部「打车」标签（默认开）\n"
+        + "kill_blank_space 去除空白区域：工具格隐藏后自动前移补位并收缩多余空白（默认开）\n"
+        + "kill_activity_cards 去活动推广卡片：隐藏「啾啾环游记 / 天天领现金 / 高德超划算 / 逛冬日去处」等运营活动小卡（默认开）\n"
         + "debug_log 调试日志（默认关）\n\n"
         + "【四、关闭本地 VIP】\n"
         + "/data/user/0/com.autonavi.minimap/files/.amap_skin_lsp_config.json\n"
@@ -192,7 +235,8 @@ public final class LuluUi {
         + "2.0.8 正式版：冷启动不再每次重复设置语音（init 已是 pin 直接放行并跳过重放，同时对齐宿主语音缓存）；导航帧率解锁实测导航静止 12 → 60 帧、拖动地图保持 60 帧；修复顺风车车主页一直转圈打不开（运营推荐流拦截不再吞掉顺风车 private_car 接口回调）；版本号升至 2.0.8（versionCode 15），2.0.7 用户可在应用内收到更新提示。\n"
         + "2.0.9 正式版：版本号升至 2.0.9（versionCode 16），内容与 2.0.8 修复版一致——冷启动不再每次重设语音、导航 60 帧、顺风车车主页可正常打开；2.0.7/旧 2.0.8 用户可在高德开屏检测或设置页「检查更新」收到新版提示。\n"
         + "2.0.10 正式版：融合导航帧率 EGL 守护（GLMapEngine 的 getAdviseFPS / OnEGLAutoDropFrame / OnEGLRenderFrame 三通道，仅导航态生效；设置页「帧率 EGL 守护」开关默认开、可单独关闭）；版本号升至 2.0.10（versionCode 17），2.0.9 用户可在高德开屏检测或设置页「检查更新」收到新版提示。\n"
-        + "2.0.11 正式版：新增三个独立开关（默认与开屏开关一致）：拦截阿里妈妈开屏通道（AlimamaRequestHolder#sendSplashScreen + 请求兜底）、清理搜索热词与打车推广卡（BaseSearchBar 热词替换默认提示 + 信息流 cardList 打车卡移除）、精简首页工具网格（隐藏更多工具 / 高德扫街 / 秒送 / 订酒店 / 高德出行节）；版本号升至 2.0.11（versionCode 18）。";
+        + "2.0.11 正式版：新增三个独立开关（默认与开屏开关一致）：拦截阿里妈妈开屏通道（AlimamaRequestHolder#sendSplashScreen + 请求兜底）、清理搜索热词与打车推广卡（BaseSearchBar 热词替换默认提示 + 信息流 cardList 打车卡移除）、精简首页工具网格（隐藏更多工具 / 高德扫街 / 秒送 / 订酒店 / 高德出行节）；版本号升至 2.0.11（versionCode 18）。\n"
+        + "2.0.12-beta 测试版：设置页改为四页（首页 / 净化 / 扩展 / 我的）；工具网格新增「超划算 / 代驾」清理并修复「更多工具」清理后仍显示的问题（AJX 容器隐藏防恢复 + 禁点）；新增去达人卡片、去活动推广卡片（啾啾环游记 / 天天领现金 等）、去底部「长按说话」/「打车」标签、去除空白区域、去租车 / 去火车票机票 / 去景点游玩 / 去我的店铺 / 去旅游度假 / 去订单收藏待评价 / 去噜噜全景广告 等独立开关；扫街榜榜单卡片改为布局阶段提前拦截，冷启动不再闪现；我的页隐藏卡片后自动收缩空白；「猜你喜欢」卡片清理实际生效（复用 kill_feed）；版本号升至 2.0.12-beta（versionCode 19）。";
 
     private static WeakReference<LuluUi> current;
 
@@ -376,6 +420,7 @@ public final class LuluUi {
         tabBar.removeAllViews();
         String[][] tabs = {
             {"home", "\uD83C\uDFE0", "首页"},
+            {"clean", "\uD83E\uDDF9", "净化"},
             {"more", "\uD83E\uDDE9", "扩展"},
             {"mine", "\uD83D\uDC64", "我的"}
         };
@@ -423,7 +468,9 @@ public final class LuluUi {
 
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
-        if ("more".equals(id)) {
+        if ("clean".equals(id)) {
+            fillClean(box);
+        } else if ("more".equals(id)) {
             fillMore(box);
         } else if ("mine".equals(id)) {
             fillMine(box);
@@ -476,6 +523,25 @@ public final class LuluUi {
         box.addView(card, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         TextView tip = tv("开关修改后重启高德地图生效", 11.5f, 0xFFA3A9B6, false);
+        tip.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        tlp.topMargin = dp(14);
+        tip.setLayoutParams(tlp);
+        box.addView(tip);
+    }
+
+    private void fillClean(LinearLayout box) {
+        box.addView(sectionTitle("首页净化"));
+        LinearLayout card = card();
+        for (int i = 0; i < CLEAN_SWITCHES.length; i++) {
+            if (i > 0) {
+                card.addView(divider(60));
+            }
+            card.addView(switchRow(CLEAN_SWITCHES[i], TINTS[i % TINTS.length]));
+        }
+        box.addView(card, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView tip = tv("开关修改后重启高德地图生效；工具格隐藏后自动填补空白", 11.5f, 0xFFA3A9B6, false);
         tip.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
         tlp.topMargin = dp(14);
@@ -1480,7 +1546,20 @@ public final class LuluUi {
                 + ",\"fps_egl_guard\":" + sp.getBoolean("fps_egl_guard", true)
                 + ",\"kill_splash_alimama\":" + sp.getBoolean("kill_splash_alimama", true)
                 + ",\"kill_promo_cards\":" + sp.getBoolean("kill_promo_cards", true)
-                + ",\"kill_tools_grid\":" + sp.getBoolean("kill_tools_grid", true) + "}";
+                + ",\"kill_tools_grid\":" + sp.getBoolean("kill_tools_grid", true)
+                + ",\"kill_feed\":" + sp.getBoolean("kill_feed", true)
+                + ",\"kill_talent_cards\":" + sp.getBoolean("kill_talent_cards", true)
+                + ",\"kill_tab_voice\":" + sp.getBoolean("kill_tab_voice", true)
+                + ",\"kill_tab_taxi\":" + sp.getBoolean("kill_tab_taxi", true)
+                + ",\"kill_blank_space\":" + sp.getBoolean("kill_blank_space", true)
+                + ",\"kill_activity_cards\":" + sp.getBoolean("kill_activity_cards", true)
+                + ",\"kill_tool_rent\":" + sp.getBoolean("kill_tool_rent", true)
+                + ",\"kill_tool_train\":" + sp.getBoolean("kill_tool_train", true)
+                + ",\"kill_tool_scenic\":" + sp.getBoolean("kill_tool_scenic", true)
+                + ",\"kill_tool_shop\":" + sp.getBoolean("kill_tool_shop", true)
+                + ",\"kill_tool_travel\":" + sp.getBoolean("kill_tool_travel", true)
+                + ",\"kill_mine_orders\":" + sp.getBoolean("kill_mine_orders", true)
+                + ",\"kill_mine_lulu_promo\":" + sp.getBoolean("kill_mine_lulu_promo", true) + "}";
         for (int i = 0; i < paths.length; i++) {
             try {
                 File f = new File(paths[i]);

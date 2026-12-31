@@ -38,10 +38,10 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 WORK = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BUNDLE = os.path.join(WORK, "github_bundle")
-DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.11.zip"
-DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.11_增强版.apk"
+DEFAULT_ZIP = "D:/Users/Desktop/高德噜噜_源码_2.0.12-beta.zip"
+DEFAULT_APK = "D:/Users/Desktop/高德噜噜2.0.12-beta_增强版.apk"
 DEFAULT_REPO = "gaodellulu"
-DEFAULT_TAG = "v2.0.11"
+DEFAULT_TAG = "v2.0.12-beta"
 
 
 class GitHubError(RuntimeError):
@@ -172,7 +172,7 @@ def commit_files(c, repo_name, branch, files, version):
         {"tree": tree_items},
     )
     commit_payload = {
-        "message": "Release %s: 版本号升级、冷启动语音不重设、导航 60fps 帧率解锁与顺风车车主页修复" % version,
+        "message": "Release %s: 首页工具项独立开关、我的页订单/噜噜广告清理与空白收缩、扫街榜首帧不闪现" % version,
         "tree": tree["sha"],
     }
     if parent_sha:
@@ -189,13 +189,14 @@ def commit_files(c, repo_name, branch, files, version):
     print("[commit] %s (%d files)" % (commit["sha"][:12], len(files)))
 
 
-def ensure_release(c, repo_name, tag, name, body):
+def ensure_release(c, repo_name, tag, name, body, prerelease=False):
     try:
         rel = c.get("/repos/%s/%s/releases/tags/%s" % (
             c.owner, repo_name, urllib.parse.quote(tag, safe="")))
         print("[release] exists: " + rel["html_url"])
         updated = c.patch("/repos/%s/%s/releases/%d" % (
-            c.owner, repo_name, rel["id"]), {"name": name, "body": body})
+            c.owner, repo_name, rel["id"]),
+            {"name": name, "body": body, "prerelease": bool(prerelease)})
         print("[release] body/name refreshed")
         return updated
     except GitHubError as e:
@@ -208,7 +209,7 @@ def ensure_release(c, repo_name, tag, name, body):
             "name": name,
             "body": body,
             "draft": False,
-            "prerelease": False,
+            "prerelease": bool(prerelease),
             "generate_release_notes": False,
         },
     )
@@ -289,42 +290,45 @@ def main():
     print("[auth] " + c.owner)
 
     version = args.tag.lstrip("v")
-    description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：冷启动不重设语音、导航 60fps 帧率解锁、"
-                   "周同学权益解锁、首页入口清理、开屏检测更新与 GitHub 更新联动") % version
+    is_beta = "-beta" in version
+    description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：首页工具项独立开关、我的页订单/噜噜广告清理与空白收缩、"
+                   "扫街榜首帧不闪现、冷启动不重设语音、导航 60fps 帧率解锁、周同学权益解锁、开屏检测更新与 GitHub 更新联动") % version
     repo = ensure_repo(c, args.repo, description)
     branch = args.branch or repo.get("default_branch", "main")
     commit_files(c, args.repo, branch, files, version)
     release_body = (
-        "## 高德噜噜 %s 增强版\n\n"
-        "- 版本号升级至 2.0.11（versionCode 18），2.0.10 及更早版本用户可在高德开屏检测或设置页「检查更新」收到新版本提示。\n"
-        "- 新增三个独立开关（默认均与开屏开关一致为开，可在设置页分别关闭）："
-        "`kill_splash_alimama` 拦截阿里妈妈开屏（`AlimamaRequestHolder#sendSplashScreen` + `ModuleRequest.fetch` 兜底）；"
-        "`kill_promo_cards` 把搜索热词替换为默认提示并阻断预置词请求、移除 `cardList` / `mapBizList` 中的打车推广卡；"
-        "`kill_tools_grid` 精简首页工具网格（更多工具 / 高德扫街 / 秒送 / 订酒店 / 高德出行节），保留驾车、公交、顺风车等入口（JSON `toolsRecommend` + 视图 `tool_box_item` 双通道）。\n"
-        "- 正式融合「帧率 EGL 守护」（设置页独立开关 `fps_egl_guard`，默认开，可单独关闭；清单 `frame_rate.egl_guard`）："
-        "导航态 `GLMapEngine#getAdviseFPS` 返回目标帧率、`OnEGLAutoDropFrame` 拦截宿主自动掉帧、`OnEGLRenderFrame` 在非主线程按 1/60s 周期节流；"
-        "按精确参数签名过滤，与既有「导航帧率解锁」（29 条 hook + 保帧线程）叠加，非导航或开关关闭时不生效。\n"
-        "- 冷启动不再每次重设语音：`VoiceIpEngine.init` 的 `current_voice_ipId` 已是 pin 时直接放行"
-        "（`VOICE_INIT_PIN_NATURAL`）；宿主缓存仍为 123 但 pin 已生效时改写 init JSON 为 pin id + 版本"
-        "（`VOICE_INIT_PIN`），并定时把 `NaviTtsUsingVoiceJsonData` 缓存对齐 pin（`VOICE_CACHE_PIN`）；"
-        "`applyPinnedVoice` 此时跳过 `downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`）。实测连续 4 次冷启动 0 次重放。\n"
-        "- 导航掉帧修复：`FrameRateUnlock` 29 条 hook（`GLMapEngine` 公开 setter + 6 个 native `nativeSet*Fps`、"
-        "`AMapController`、`VMapSceneWrapper`、`MapViewImpl/NewMapViewImpl#setNormalRenderFps`、AJX、"
-        "`Surface#setFrameRate`），`min_fps` 60；导航态后台线程 300ms `resetRenderTimeInTouch` + 16ms "
-        "`requestMapRender/requestRender` 保帧。实测导航静止 12.4 → 60.6 fps、拖动地图 ~60 fps；非导航态自动停止，"
-        "设置页「导航帧率解锁」开关可一键回退。\n"
-        "- 导航开始时语音不回退小高老师（`VOICE_INFO_REDIRECT` / `VOICE_KEEP_PIN_AUTO123`）；导航车标按 `active.logo` 对齐"
-        "（`USING_SIMPLE_CARLOGO`）；首页扫街榜 / 天气卡 / 探索 tab 清理防复发；周同学语音、皮肤、车标与领航员保持。\n"
-        "- 修复顺风车车主页打不开（一直转圈）：`kill_ops_feed` 的 `/ws/valueadded/` 规则误伤顺风车 "
-        "`private_car` 接口并吞掉 AJX `onSuccess` 回调；`AdBlock.hitUrl` 现对包含 `private_car` 的 URL 直接放行，"
-        "首页顺风车入口的乘客/车主/车主服务/车主奖励四个标签与「立即成为车主」页均可正常加载。\n"
-        "- 高德开屏静默检查更新与设置页 GitHub 更新联动；公益免费声明、酷安主页、开屏加固、LSPosed 设置入口保持。\n"
-        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（216,184 B，038 头校验）。\n"
-        "- 回归基线：88 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks、`EntryCleanerTest` 38 checks：三开关默认开、打车卡/工具网格限定容器清理、非目标数据不动）。\n\n"
+        "## 高德噜噜 %s 增强版%s\n\n"
+        "- 版本号升级至 2.0.12-beta（versionCode 19）；设置页重构为四个标签：**首页 / 净化 / 扩展 / 我的**，"
+        "净化页集中首页清理开关，扩展页提供说明与入口，我的页保留赞助 / 交流群 / 公益声明 / 检查更新。\n"
+        "- **扫街榜首帧不再闪现**：旧方案依赖 `AjxAbsoluteLayout#onDraw` / `draw` / `dispatchDraw`，"
+        "宿主对新绑定卡片走 willNotDraw 快路径导致先绘制一帧再隐藏；现改为 hook `AjxAbsoluteLayout#onLayout` before，"
+        "按几何（宽 40%~55% 屏宽、高 500~45% 屏高）+ 首页子树判定卡片，命中即 `hideSaojieView` 并 `setResult(null)` 跳过布局，"
+        "冷启动连拍确认无闪现，随后列表自动收缩（`saojie list collapsed`）。\n"
+        "- **首页工具网格 5 个独立开关**（`entry_switches.json` 新键，默认全开，可分别关闭恢复显示）："
+        "`kill_tool_rent` 去租车、`kill_tool_train` 去火车票机票、`kill_tool_scenic` 去景点游玩、"
+        "`kill_tool_shop` 去我的店铺、`kill_tool_travel` 去旅游度假；JSON 剪枝（`toolsRecommend`）与视图格（`tool_box_item`）双通道，"
+        "关闭任一开关后对应工具格原位恢复（`restoreUnfilteredTools`）。\n"
+        "- **「我的」页清理与空白收缩**：新增 `kill_mine_orders` 去订单收藏待评价（隐藏「订单 / 收藏 / 待评价 / 高德运动 / 家人地图」整行）、"
+        "`kill_mine_lulu_promo` 去噜噜全景广告（隐藏「水豚噜噜全景地图 首发上线」推荐卡，图片型无文本横幅按可点击容器 + 相邻卡片锚点识别）；"
+        "「我的」页列表识别改为特征文本 `isMineList`，不再误伤首页信息流；隐藏卡片后列表高度自动收缩并裁剪白色底板（`shrinkPromoList` / `clipMineContainer`），"
+        "消除中部大片空白，关闭「去除空白区域」即恢复原始高度与裁剪。\n"
+        "- 保留 2.0.11 全部内容：阿里妈妈开屏拦截（`kill_splash_alimama`）、搜索热词与打车卡清理（`kill_promo_cards`）、"
+        "工具网格精简（`kill_tools_grid`）、帧率 EGL 守护（`fps_egl_guard`）、冷启动语音不重设、导航 60 fps 帧率解锁"
+        "（导航静止 12.4 → 60.6 fps）、顺风车车主页修复、周同学权益 / 语音 / 领航员、开屏检测更新与 GitHub 更新联动。\n"
+        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（244,092 B，038 头校验）。\n"
+        "- 回归基线：88 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks、`EntryCleanerTest` 38 checks，含工具网格 5 开关与扫街榜清理用例）；"
+        "真机验证：扫街榜冷启动不闪现、首页工具格前移无空白、「我的」页订单行与噜噜广告卡隐藏且空白收敛（列表 2670 → 1228）。\n%s\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
-    ) % (version, version, repo["html_url"] + "/blob/" + branch + "/README.md")
+    ) % (
+        version,
+        "（Beta 预发布）" if is_beta else "",
+        "- 本版本为 Beta 预发布：已通过回归与真机冒烟验证，如遇异常请在 QQ 群 1105363348 反馈。\n" if is_beta else "",
+        version,
+        repo["html_url"] + "/blob/" + branch + "/README.md",
+    )
     rel = ensure_release(
-        c, args.repo, args.tag, "高德噜噜 %s 增强版" % version, release_body)
+        c, args.repo, args.tag, "高德噜噜 %s 增强版%s" % (version, " (Beta)" if is_beta else ""),
+        release_body, prerelease=is_beta)
     asset = upload_asset(c, args.repo, rel, zip_path, args.tag)
     apk_asset = upload_apk_asset(c, args.repo, rel, args.apk, args.tag)
 

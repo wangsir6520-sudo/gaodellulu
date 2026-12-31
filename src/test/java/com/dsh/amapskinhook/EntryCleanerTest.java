@@ -47,9 +47,8 @@ public final class EntryCleanerTest {
         JSONArray arr = new JSONObject(out).getJSONObject("data")
                 .getJSONObject("toolsRecommend").getJSONObject("data")
                 .getJSONArray("default");
-        ok(arr.length() == 2, "saojie tool removed (len=" + arr.length() + ")");
-        ok("驾车".equals(arr.getJSONObject(0).getString("name")), "first tool preserved");
-        ok("代驾".equals(arr.getJSONObject(1).getString("name")), "last tool preserved");
+        ok(arr.length() == 1, "saojie + 代驾 removed (len=" + arr.length() + ")");
+        ok("驾车".equals(arr.getJSONObject(0).getString("name")), "only 驾车 kept");
         ok(EntryCleaner.patch(out) == null, "tools pruning is idempotent");
 
         String card = "{\"code\":\"1\",\"data\":{\"mapBizList\":["
@@ -111,19 +110,28 @@ public final class EntryCleanerTest {
                 + "{\"name\":\"\u8ba2\u9152\u5e97\",\"id\":110},"
                 + "{\"name\":\"\u9ad8\u5fb7\u51fa\u884c\u8282\",\"id\":541},"
                 + "{\"name\":\"\u987a\u98ce\u8f66\",\"id\":502},"
-                + "{\"name\":\"\u516c\u4ea4\u5730\u94c1\",\"id\":103}"
+                + "{\"name\":\"\u516c\u4ea4\u5730\u94c1\",\"id\":103},"
+                + "{\"name\":\"\u4ee3\u9a7e\",\"id\":485},"
+                + "{\"name\":\"\u79df\u8f66\",\"id\":501},"
+                + "{\"name\":\"\u706b\u8f66\u7968\u673a\u7968\",\"id\":505},"
+                + "{\"name\":\"\u666f\u70b9\u6e38\u73a9\",\"id\":506},"
+                + "{\"name\":\"\u6211\u7684\u5e97\u94fa\",\"id\":507},"
+                + "{\"name\":\"\u65c5\u6e38\u5ea6\u5047\",\"id\":508}"
                 + "]}},\"other\":[{\"name\":\"\u8ba2\u9152\u5e97\",\"id\":110}]}}";
         String gridOut = EntryCleaner.patch(grid);
         ok(gridOut != null, "home tool grid pruned");
         JSONArray gridTools = new JSONObject(gridOut).getJSONObject("data")
                 .getJSONObject("toolsRecommend").getJSONObject("data").getJSONArray("default");
-        ok(gridTools.length() == 3, "4 promo tools removed, 3 core kept (len=" + gridTools.length() + ")");
+        ok(gridTools.length() == 3, "promo + 6 optional tools removed, 3 core kept (len=" + gridTools.length() + ")");
         String keptName = gridTools.toString();
         ok(keptName.contains("\u9a7e\u8f66") && keptName.contains("\u987a\u98ce\u8f66")
                 && keptName.contains("\u516c\u4ea4\u5730\u94c1"), "core tools kept");
         ok(!keptName.contains("\u66f4\u591a\u5de5\u5177") && !keptName.contains("\u79d2\u9001")
-                && !keptName.contains("\u8ba2\u9152\u5e97") && !keptName.contains("\u51fa\u884c\u8282"),
-                "promo tools removed");
+                && !keptName.contains("\u8ba2\u9152\u5e97") && !keptName.contains("\u51fa\u884c\u8282")
+                && !keptName.contains("\u4ee3\u9a7e") && !keptName.contains("\u79df\u8f66")
+                && !keptName.contains("\u706b\u8f66\u7968") && !keptName.contains("\u666f\u70b9\u6e38\u73a9")
+                && !keptName.contains("\u6211\u7684\u5e97\u94fa") && !keptName.contains("\u65c5\u6e38\u5ea6\u5047"),
+                "promo and optional tools removed");
         JSONArray otherList = new JSONObject(gridOut).getJSONObject("data").getJSONArray("other");
         ok(otherList.length() == 1 && "\u8ba2\u9152\u5e97".equals(otherList.getJSONObject(0).getString("name")),
                 "tools outside toolsRecommend untouched");

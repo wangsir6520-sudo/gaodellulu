@@ -26,9 +26,9 @@ ANDROID_JAR = os.path.join(LIBS, 'android.jar')
 JSON_JAR = os.path.join(LIBS, 'json.jar')
 OUT = os.path.join(WORK, 'test_out')
 TRIAL = os.environ.get('LULU_TEST_APK')
-EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.11')
+EXPECT_VERSION = os.environ.get('LULU_EXPECT_VERSION', '2.0.12-beta')
 EXPECT_CODE = {'2.0.5': 12, '2.0.6': 13, '2.0.7': 14, '2.0.8': 15,
-               '2.0.9': 16, '2.0.10': 17, '2.0.11': 18}[EXPECT_VERSION]
+               '2.0.9': 16, '2.0.10': 17, '2.0.11': 18, '2.0.12-beta': 19}[EXPECT_VERSION]
 APK = TRIAL or 'D:/Users/Desktop/高德噜噜%s_增强版.apk' % EXPECT_VERSION
 BASE = os.path.join(WORK, 'orig', 'app.apk')
 MANIFEST = os.path.join(WORK, 'local_assets', 'local_assets.json')
@@ -154,7 +154,11 @@ def main():
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(26, 28)}
     expect_added.add('com/dsh/amapskinhook/LuluUi$20$1.smali')
     expect_added |= {'com/dsh/amapskinhook/EntryCleaner$SplashAlimamaHook.smali',
-                     'com/dsh/amapskinhook/EntryCleaner$PromoHook.smali'}
+                     'com/dsh/amapskinhook/EntryCleaner$PromoHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$ToolLabelHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$ToolLabelHider.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$ViewVisibilityHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$ResumeHook.smali'}
     # FrameRateUnlock is compiled into both builds; only the trial manifest
     # carries the frame_rate section that enables it.
     expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',
@@ -376,8 +380,11 @@ def main():
                                     'kill_tools_grid', 'AlimamaRequestHolder',
                                     'sendSplashScreen', 'BaseSearchBar',
                                     'setHotWordTxt', 'requestPreSetWord',
-                                    'toolsRecommend', 'tool_box_item',
-                                    'SPLASH_ALIMAMA', 'PROMO_CARDS', 'TOOLS_GRID'))
+                                    'toolsRecommend', '.toolbox.Label', 'toolCell',
+                                    'ToolLabelHook', 'ToolLabelHider',
+                                    'label hook installed',
+                                    'scanToolGrid', 'SPLASH_ALIMAMA',
+                                    'PROMO_CARDS', 'TOOLS_GRID'))
           and all(k in ec_ui_src for k in ('"kill_splash_alimama", "1"',
                                            '"kill_promo_cards", "1"',
                                            '"kill_tools_grid", "1"',
@@ -558,7 +565,10 @@ def main():
           and '\u53bb\u9664\u63a2\u7d22' in ui_java)
     check('H11 EntryCleaner prunes only entries and hides the explore tab',
           'saojie_card' in ec_java and 'home_entrance_tool_483' in ec_java
-          and 'findExploreLabelView' in ec_java
+          and 'findTabLabel' in ec_java and 'TAB_TARGETS' in ec_java
+          and 'kill_activity_cards' in ec_java and 'kill_tool_rent' in ec_java
+          and 'kill_mine_orders' in ec_java and 'kill_mine_lulu_promo' in ec_java
+          and 'kill_tool_rent' in ui_java and 'kill_mine_lulu_promo' in ui_java
           and 'entry_switches.json' in ec_java
           and 'entry_switches.json' in ui_java
           and 'Landroid/view/View;' in ec_smali

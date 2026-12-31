@@ -1,6 +1,6 @@
-# 高德噜噜 LSPosed 模块（2.0.11 / versionCode 18）
+# 高德噜噜 LSPosed 模块（2.0.12-beta / versionCode 19）
 
-面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.11 新增三个独立开关（`kill_splash_alimama` / `kill_promo_cards` / `kill_tools_grid`，默认均与开屏开关 `kill_splash` 一致为开）：阿里妈妈开屏拦截、搜索热词与打车推广卡清理、首页工具网格精简，并升级版本号（versionCode 18）。2.0.10 起正式融合「帧率 EGL 守护」（`fps_egl_guard`，默认开）；2.0.9 起已包含：冷启动语音不重设、导航 60 fps 帧率解锁（实测导航静止 12.4 → 60.6 fps）与顺风车车主页正常加载。
+面向高德地图 `17.06.0.2020` 的 LSPosed/Xposed 增强模块源码。当前构建链只改动 `classes2.dex`，`classes.dex` 逐字节保持原版 2.0 基线（31,544 B）。2.0.12-beta 新增首页工具网格 5 个独立开关（`kill_tool_rent` / `kill_tool_train` / `kill_tool_scenic` / `kill_tool_shop` / `kill_tool_travel`）、「我的」页订单行与噜噜全景广告卡清理（`kill_mine_orders` / `kill_mine_lulu_promo`）及卡片隐藏后的空白收缩，扫街榜首帧改为 `onLayout` 预拦截不再闪现，设置页重构为四个标签（首页 / 净化 / 扩展 / 我的），版本号 versionCode 19。2.0.11 的阿里妈妈开屏拦截、热词与打车卡清理、工具网格精简，2.0.10 的帧率 EGL 守护，2.0.9 的冷启动语音不重设、导航 60 fps 帧率解锁与顺风车车主页修复均保留。
 
 ## 功能
 
@@ -8,6 +8,9 @@
 - **商店权益**（`ShopOwned`）：挂 `AmapSkinHook.rewriteResponses` 的 AFTER 链，清单 `shop_owned` 驱动，仅改 AJX 输出；`dump` 默认关闭。
 - **原生响应与语音持久化**（`NativeStore`）：挂宿主 `AosResponse.getResponseBodyString` / `getResponseBodyData` AFTER；`shop_native` 驱动；`VoicePin` 持久化已选语音，防止启动回退默认语音；改写 `using/simple`、`ditigal/using/get`、`personalizedNav.ownedList` 及 `SharedPreferences` 中的 `mineSceneCard` / `KEY_DIGITAL_AVATAR_DATA`，使冷启动后「我的 → 我的语音包（领航员）」稳定显示周同学领航员；对周同学会场 `digital/set`（code 95）与 `vassets/use`（code "100000"）拒绝响应做**窗口门控**本地放行。**冷启动不重复设语音**：`VoiceIpEngine.init` BEFORE 读 `current_voice_ipId`，已是 pin 直接放行（`VOICE_INIT_PIN_NATURAL`）；若宿主缓存仍是 123 但 pin 已 `applied`，把 init JSON 改写成 pin id + 版本（`VOICE_INIT_PIN`）；启动后 1.5/4.5/9s 通过 `getVoice(TYPE_ID, pinId)` → `VoiceSquareSpUtil.m(voice)` 对齐宿主 `NaviTtsUsingVoiceJsonData` 缓存（`VOICE_CACHE_PIN`）；`applyPinnedVoice` 在 init 已是 pin（自然或改写）时跳过 `downloadAndSetVoiceIP`（`VOICE_PIN_APPLY_SKIP`），不再每次打开都「设置一遍语音」。
 - **首页入口清理**（`EntryCleaner`）：隐藏扫街榜卡片、启动模板占位块与「探索」tab；所有视图层清理均限定在首页子树（`MapHomePageContentView` / `NewQuickServiceView` / `QSScrollContainerV2`），不影响「我的」、皮肤详情、商品评价、商城等其他 AJX 页面；只收缩 `AjxList2` 自身高度与裁剪白色底板，保持原生抽屉滑动。
+- **扫街榜首帧不闪现**（`EntryCleaner`）：`AjxAbsoluteLayout#onDraw` / `draw` / `dispatchDraw` 因宿主对新绑定卡片走 willNotDraw 快路径而不可靠，改为 hook `AjxAbsoluteLayout#onLayout` 的 before：按卡片几何（宽 40%~55% 屏宽、高 500~45% 屏高）+ `isHomeSubtree` 命中扫街榜卡片后立即 `hideSaojieView` 并 `setResult(null)` 跳过布局，卡片在首帧绘制前即被隐藏；随后列表自动收缩。
+- **首页工具网格 5 个独立开关**（`EntryCleaner`，默认开）：`kill_tool_rent` 租车、`kill_tool_train` 火车票机票、`kill_tool_scenic` 景点游玩、`kill_tool_shop` 我的店铺、`kill_tool_travel` 旅游度假；JSON 层剪枝 `toolsRecommend` 与视图层 `tool_box_item` 双通道，关闭开关后对应格子原位恢复（`restoreUnfilteredTools`）。
+- **「我的」页清理与空白收缩**（`EntryCleaner`）：`kill_mine_orders` 隐藏「订单 / 收藏 / 待评价 / 高德运动 / 家人地图」整行，`kill_mine_lulu_promo` 隐藏「水豚噜噜全景地图 首发上线」推荐广告卡（图片型无文本横幅按满宽可点击容器 + 相邻卡片锚点 `bannerAnchor` 识别）；以 `isMineList` 特征文本识别「我的」页列表，避免误伤首页信息流；`reflowPromoList` / `shrinkPromoList` / `clipMineContainer` 按最后一个可见卡片底部收缩列表高度并裁剪白色底板，消除大片空白；关闭「去除空白区域」即恢复原始高度与裁剪。
 - **三个推广位独立开关**（`EntryCleaner`，默认均与开屏开关 `kill_splash` 一致为开）：① `kill_splash_alimama`：hook `com.autonavi.minimap.alimama.AlimamaRequestHolder#sendSplashScreen` 阻断阿里妈妈开屏请求（`SPLASH_ALIMAMA`），并在 `ModuleRequest.fetch` 兜底拦截 `alimama/splash_screen`；② `kill_promo_cards`：hook `BaseSearchBar#setHotWordTxt` / `setPreWordTextView` 把运营热词替换为默认提示「查找地点、公交、地铁」并隐藏热词小图标，`requestPreSetWord` 阻断预置词请求；JSON 层移除 `cardList` / `mapBizList` 内卡片字段（`cardName` / `bizName` / `dataKey` / `dataType` / `name` 等）命中 `taxi` 或「打车 / 出租车」的推广卡；③ `kill_tools_grid`：JSON 层仅清理 `toolsRecommend` 下名称命中「更多工具 / 更多 / 扫街 / 秒送 / 订酒店 / 高德出行节」且带 `id/schema/red_dot_key/icon` 的工具项，视图层兜底隐藏资源名含 `tool_box_item` 且文本命中名单的格子；保留驾车、公交、顺风车等刚需入口。三个开关缺省时取 `entry_switches.json` 中 `kill_splash` 的当前值（默认开），可在设置页单独关闭。
 - **周同学解锁**（`ZhouUnlock`）：纯 patch 工具类，由 `ShopOwned$1` 在同一条 AFTER 链串联。按精确 ID / 四段会场结构 / 活动任务结构门控，改写商品权益与会场任务状态（`taskList.status=4`），不按名称模糊匹配，不触碰其他商品。
 - **导航态帧率解锁**（`FrameRateUnlock`）：清单 `frame_rate` 段 + 设置页「导航帧率解锁」开关双门控；仅导航态按方法参数索引钳制引擎 fps，共 29 条 hook：`GLMapEngine` 6 个公开 setter + 6 个 `private static native nativeSet*Fps`、`AMapController` 5 条、`VMapSceneWrapper` 5 条（含 native）、`MapViewImpl` / `NewMapViewImpl#setNormalRenderFps`、AJX `ModuleMap` / `ModuleAmapCanvas`、`Surface#setFrameRate`；`setFpsControllerEnable` / timer 强制关闭、`setInUserAction` 强制 true；每 2s 通过 `AMapController.getInstance() → getGLMapEngine() → getEngineIDs(0..3)` 复刷并把 `min_fps` 抬到 60。导航态后台线程 `AmapFpsPulse`：300ms `resetRenderTimeInTouch`（每 4 次补 `resetRenderTime`）+ 16ms `requestMapRender` / `requestRender` 持续施压保帧；退出导航、关闭开关或非导航态自动停止，不触碰其他页面。实测导航静止 12 fps → 60 fps、滑动期间稳定 60 fps（`dumpsys SurfaceFlinger --latency`）。
@@ -16,7 +19,7 @@
 - **顺风车接口白名单**（`AdBlock`）：`kill_ops_feed` 的 `OPS_KEYS` 含宽泛片段 `/ws/valueadded/`，会误伤顺风车 `/ws/valueadded/private_car/*` 与 `/ws/shield/maps/valueadded/private_car/*`，其 `AjxCallback.onSuccess` 被吞掉导致顺风车车主页一直转圈；`AdBlock.hitUrl` 对包含 `private_car` 的 URL 直接返回 null 放行，其余运营推荐拦截不变。
 - **开屏检测更新与浅色弹窗**（`LuluUi` / `EntryCleaner`）：高德冷启动首帧 Decor tick（`sTicks==1`）触发 `checkUpdateOnHostResume`，进程内 5 分钟节流、独立线程 GET `releases/latest`（8s 超时），仅发现严格新版本时用显式 `THEME_DEVICE_DEFAULT_LIGHT` 主题弹浅色 AlertDialog（当前/最新版本、更新说明、立即下载 / 稍后）；宿主 `lulu_host_update` 的 `shown_<远端tag>_<本地版本>` 做跨进程同版本只提示一次。已是最新版完全静默。
 - **开屏与导航优化**（`EntryCleaner` / `NativeStore`）：`SplashScreenServiceImpl`、`SplashContainerView`、`SplashViewManager`、`NativesModuleSplashScreen` 多层拦截原生开屏广告；检测沉浸式导航服务与导航请求后暂停主线程 Decor 巡检、AJX `onDraw` 判断与高频响应扫描，缓解导航掉帧。
-- **设置界面**（`LuluUi`）：首页 / 扩展 / 我的标签与版本信息同步；「关于与支持」提供「加入交流群」（`mqqapi://card/show_pslcard` 直跳 QQ 群 `1105363348`，未装 QQ 自动复制群号）、「作者酷安主页」（`https://www.coolapk.com/u/45496385`）、「公益免费声明」弹窗（每个版本首次进入展示，声明本模块公益免费、如遇收费请举报投诉+退款）与「检查更新」（联动 GitHub Releases，自动 12h 节流 / 手动即时检查，发现新版本提示并跳转官方下载）；全部弹窗显式使用浅色主题，不跟随高德宿主深色对话框。模块 Manifest 已声明 `android.permission.INTERNET`，并为 `SettingsActivity` 声明 Xposed 标准 `de.robv.android.xposed.category.MODULE_SETTINGS` 入口：隐藏桌面图标（禁用 `LauncherAlias`）后，LSPosed 管理器 → 模块 → 应用设置仍可直接打开本页；也可用 `adb shell am start -n com.dsh.amapskinhook/.SettingsActivity` 进入。
+- **设置界面**（`LuluUi`）：首页 / 净化 / 扩展 / 我的四个标签与版本信息同步，净化页集中首页清理开关（含 5 个工具格开关与我的页两个开关）；「关于与支持」提供「加入交流群」（`mqqapi://card/show_pslcard` 直跳 QQ 群 `1105363348`，未装 QQ 自动复制群号）、「作者酷安主页」（`https://www.coolapk.com/u/45496385`）、「公益免费声明」弹窗（每个版本首次进入展示，声明本模块公益免费、如遇收费请举报投诉+退款）与「检查更新」（联动 GitHub Releases，自动 12h 节流 / 手动即时检查，发现新版本提示并跳转官方下载）；全部弹窗显式使用浅色主题，不跟随高德宿主深色对话框。模块 Manifest 已声明 `android.permission.INTERNET`，并为 `SettingsActivity` 声明 Xposed 标准 `de.robv.android.xposed.category.MODULE_SETTINGS` 入口：隐藏桌面图标（禁用 `LauncherAlias`）后，LSPosed 管理器 → 模块 → 应用设置仍可直接打开本页；也可用 `adb shell am start -n com.dsh.amapskinhook/.SettingsActivity` 进入。
 
 ## 架构红线
 
@@ -51,11 +54,11 @@ samples/                              17.06 实机抓包裁剪样本（用于单
 
 ```bash
 export SIGN_KEY_PASS='<你的 keystore 口令>'
-bash work/build_ui_local.sh 2.0.11
+bash work/build_ui_local.sh 2.0.12-beta
 python work/test_local_assets.py
 ```
 
-当前基线：**88 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 216,184 B（038 头校验）。
+当前基线：**88 PASS / 0 FAIL**；`classes.dex` 31,544 B，`classes2.dex` 244,092 B（038 头校验）。
 
 ## 清单与开关
 
@@ -63,11 +66,13 @@ python work/test_local_assets.py
 - 首页开关：`/sdcard/Android/data/com.autonavi.minimap/files/entry_switches.json`（`kill_saojie`、`kill_explore`），依次回退 `/sdcard/Download/.amap_skin_entry_switches.json`、`/sdcard/.amap_skin_entry_switches.json`、XSharedPreferences、模块 SP。
 - 语音 pin：`/data/user/0/com.autonavi.minimap/files/.amap_skin_voice_pin.json`。
 - 推广位开关：`entry_switches.json` 的 `kill_splash_alimama` / `kill_promo_cards` / `kill_tools_grid`（缺省跟随 `kill_splash`，默认 true），首页工具网格 `kill_tools_grid` 亦受其独立控制。
+- 首页工具项开关：`kill_tool_rent` / `kill_tool_train` / `kill_tool_scenic` / `kill_tool_shop` / `kill_tool_travel`（默认 true，分别对应租车 / 火车票机票 / 景点游玩 / 我的店铺 / 旅游度假）。
+- 「我的」页开关：`kill_mine_orders`（订单收藏待评价行）、`kill_mine_lulu_promo`（噜噜全景广告卡），默认 true；空白收缩跟随 `kill_blank_space`。
 - 帧率：`assets/local_assets.json` 的 `frame_rate`（`enabled` / `target_fps` / `min_fps` / `nav_only` / `touch_keep` / `force_render` / `egl_guard`），叠加 UI 开关 `frame_rate_unlock` 与 `fps_egl_guard`（均默认开，可分别关闭）；`LULU_NO_FRAME_RATE=1` 构建不带该段的回退包。
 
 ## 诊断日志
 
-`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=.. alimama=.. promo=.. tools=..`、`SPLASH_ALIMAMA hook installed` / `SPLASH_ALIMAMA blocked sendSplashScreen` / `SPLASH_ALIMAMA fetch blocked`、`PROMO_CARDS hotword hooks=3/3` / `PROMO_CARDS blocked requestPreSetWord` / `PROMO_CARDS pruned`、`TOOLS_GRID hidden label=..` / `TOOLS_GRID restored`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60 ... egl=true`、`pulse started touch=true force=true target=60`、`EGL_GUARD installed hooks=3/3`、`EGL_ADVISE engine=.. -> 60`、`EGL_DROP_BLOCK OnEGLAutoDropFrame`、`EGL_PACER target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
+`PATCH17_LOAD ... keep=false`、`LOCAL_ASSETS loaded`、`SHOP_OWNED installed after rewriteResponses`、`NATIVE_STORE installed hooks=3`、`VOICE_PIN hooks installed`、`VOICE_PIN_LOADED/APPLIED/CLEARED`、`VOICE_INIT_PIN_NATURAL`、`VOICE_INIT_PIN cur=.. -> ..`、`VOICE_PIN_APPLY_SKIP init=current|rewritten-<id>`、`VOICE_CACHE_PIN` / `VOICE_CACHE_MISS`、`USING_GET_PIN`、`USING_SIMPLE_PIN`、`MINE_SCENE_CARD_PIN`、`DIGITAL_AVATAR_PIN`、`ENTRY_CLEANER installed saojie=.. explore=.. alimama=.. promo=.. tools=..`、`saojie hidden`、`saojie list collapsed`、`promo list shrunk`、`SPLASH_ALIMAMA hook installed` / `SPLASH_ALIMAMA blocked sendSplashScreen` / `SPLASH_ALIMAMA fetch blocked`、`PROMO_CARDS hotword hooks=3/3` / `PROMO_CARDS blocked requestPreSetWord` / `PROMO_CARDS pruned`、`TOOLS_GRID hidden label=..` / `TOOLS_GRID restored`、`ZHOU_UNLOCK patched entries=14`、`ZHOU_UNLOCK act tasks unlocked`、`ZHOU_UNLOCK digital/set allowed code 95 -> 1`、`ZHOU_UNLOCK vassets/use allowed code 100000 -> 1`、`BOOT_UPDATE onResume/latest/newer/dialog shown/suppressed`、`FRAME_RATE installed hooks=29/29 target=60 min=60 ... egl=true`、`pulse started touch=true force=true target=60`、`EGL_GUARD installed hooks=3/3`、`EGL_ADVISE engine=.. -> 60`、`EGL_DROP_BLOCK OnEGLAutoDropFrame`、`EGL_PACER target=60`、`applied engines=.. max=.. min=.. advise=.. pulse=true`、`clamp <method>[idx] old->floor`、`NAV_OPT`、`NAV_VIS`、`VOICE_INFO_REDIRECT`、`VOICE_KEEP_PIN_AUTO123`、`NATIVE_STORE USING_SIMPLE_CARLOGO`。
 
 ## 边界说明
 
