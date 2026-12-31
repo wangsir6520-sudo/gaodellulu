@@ -171,6 +171,14 @@ def commit_files(c, repo_name, branch, files, version):
         "/repos/%s/%s/git/trees" % (c.owner, repo_name),
         {"tree": tree_items},
     )
+    if parent_sha:
+        try:
+            parent = c.get("/repos/%s/%s/git/commits/%s" % (c.owner, repo_name, parent_sha))
+            if parent.get("tree", {}).get("sha") == tree["sha"]:
+                print("[commit] unchanged (tree equals parent %s), skipped" % parent_sha[:12])
+                return
+        except GitHubError:
+            pass
     commit_payload = {
         "message": "Release %s: 首页工具项独立开关、我的页订单/噜噜广告清理与空白收缩、扫街榜首帧不闪现" % version,
         "tree": tree["sha"],
@@ -302,7 +310,7 @@ def main():
         "净化页集中首页清理开关，扩展页提供说明与入口，我的页保留赞助 / 交流群 / 公益声明 / 检查更新。\n"
         "- **扫街榜首帧不再闪现**：旧方案依赖 `AjxAbsoluteLayout#onDraw` / `draw` / `dispatchDraw`，"
         "宿主对新绑定卡片走 willNotDraw 快路径导致先绘制一帧再隐藏；现改为 hook `AjxAbsoluteLayout#onLayout` before，"
-        "按几何（宽 40%~55% 屏宽、高 500~45% 屏高）+ 首页子树判定卡片，命中即 `hideSaojieView` 并 `setResult(null)` 跳过布局，"
+        "按几何（宽 40%%~55%% 屏宽、高 500~45%% 屏高）+ 首页子树判定卡片，命中即 `hideSaojieView` 并 `setResult(null)` 跳过布局，"
         "冷启动连拍确认无闪现，随后列表自动收缩（`saojie list collapsed`）。\n"
         "- **首页工具网格 5 个独立开关**（`entry_switches.json` 新键，默认全开，可分别关闭恢复显示）："
         "`kill_tool_rent` 去租车、`kill_tool_train` 去火车票机票、`kill_tool_scenic` 去景点游玩、"
