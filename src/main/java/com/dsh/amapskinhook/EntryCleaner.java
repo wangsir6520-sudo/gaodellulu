@@ -72,7 +72,8 @@ public final class EntryCleaner {
     private static boolean sHomeLiveClip;
     private static int sHomeFixLog;
     private static int sHomeStatePinLog;
-    private static Object sPanelCollapsed;
+    private static Object sPanelPinned;
+    private static WeakReference<View> sHomeDockView;
     private static WeakReference<View> sHomeClipBgView;
     private static android.graphics.drawable.Drawable sHomeClipBgOrig;
     private static final List<WeakReference<View>> sHomeRowHidden =
@@ -313,18 +314,18 @@ public final class EntryCleaner {
                     "com.autonavi.bundle.uitemplate.container.internal.SlidableLayout", cl);
             XposedBridge.hookAllMethods(sl, "onInterceptTouchEvent", new HomeTouchBlockHook());
             XposedBridge.hookAllMethods(sl, "onTouchEvent", new HomeTouchBlockHook());
-            Object collapsed = null;
+            Object pinned = null;
             try {
                 Class<?> ps = XposedHelpers.findClass(
                         "com.autonavi.bundle.uitemplate.container.internal.SlidableLayout$PanelState", cl);
-                collapsed = ps.getMethod("valueOf", String.class).invoke(null, "COLLAPSED");
+                pinned = ps.getMethod("valueOf", String.class).invoke(null, "ANCHORED");
             } catch (Throwable ignored) {
             }
-            if (collapsed != null) {
-                sPanelCollapsed = collapsed;
+            if (pinned != null) {
+                sPanelPinned = pinned;
                 XposedBridge.hookAllMethods(sl, "setPanelState", new HomeStatePinHook());
             }
-            note("HOME_FIX slidable hooks installed collapsed=" + (collapsed != null));
+            note("HOME_FIX slidable hooks installed anchored=" + (pinned != null));
         } catch (Throwable t) {
             note("HOME_FIX slidable hook miss " + t);
         }
@@ -3023,18 +3024,18 @@ public final class EntryCleaner {
         @Override
         protected void beforeHookedMethod(MethodHookParam p) {
             try {
-                if (!fixHomeSearch() || sPanelCollapsed == null) return;
+                if (!fixHomeSearch() || sPanelPinned == null) return;
                 Object o = p.thisObject;
                 if (o == null || !"NewQuickServiceView".equals(o.getClass().getSimpleName())) return;
                 if (p.args == null || p.args.length < 1 || p.args[0] == null) return;
                 Object target = p.args[0];
-                if (target == sPanelCollapsed) return;
+                if (target == sPanelPinned) return;
                 String n = target.toString();
-                if ("ANCHORED".equals(n) || "EXPANDED".equals(n) || "DRAGGING".equals(n)) {
-                    p.args[0] = sPanelCollapsed;
+                if ("COLLAPSED".equals(n) || "EXPANDED".equals(n) || "DRAGGING".equals(n)) {
+                    p.args[0] = sPanelPinned;
                     if (sHomeStatePinLog < 8) {
                         sHomeStatePinLog++;
-                        note("HOME_FIX panel state pinned " + n + " -> COLLAPSED");
+                        note("HOME_FIX panel state pinned " + n + " -> ANCHORED");
                     }
                 }
             } catch (Throwable ignored) {
@@ -3123,7 +3124,7 @@ public final class EntryCleaner {
         return null;
     }
 
-    /** Lock the home sheet in place: no drag, collapsed onto the bottom bar. */
+    /** Lock the home sheet in place: no drag, anchored state only. */
     private static void freezeHomePanel(View qs) {
         try {
             java.lang.reflect.Field f = findAnyField(qs.getClass(), "mDragEnabled");
@@ -3134,46 +3135,6 @@ public final class EntryCleaner {
                 if (!sHomeDragLogged) {
                     sHomeDragLogged = true;
                     note("HOME_FIX drag locked cls=" + qs.getClass().getSimpleName());
-                }
-            }
-            // Dock the sheet onto the bottom bar: force the native COLLAPSED
-            // state once when the host leaves the panel in ANCHORED/EXPANDED.
-            if (sPanelCollapsed != null) {
-                Object cur = null;
-                java.lang.reflect.Field sf = findAnyField(qs.getClass(), "mSlideState");
-                if (sf != null) {
-                    sf.setAccessible(true);
-                    cur = sf.get(qs);
-                }
-                if (cur == null) {
-                    java.lang.reflect.Field pf = findAnyField(qs.getClass(), "mPanelState");
-                    if (pf != null) {
-                        pf.setAccessible(true);
-                        cur = pf.get(qs);
-                    }
-                }
-                if (cur != null && !"COLLAPSED".equals(String.valueOf(cur))) {
-                    for (java.lang.reflect.Method m : qs.getClass().getMethods()) {
-                        if (!"setPanelState".equals(m.getName())) continue;
-                        Class<?>[] ptypes = m.getParameterTypes();
-                        if (ptypes.length < 1 || !ptypes[0].isInstance(sPanelCollapsed)) continue;
-                        Object[] args = new Object[ptypes.length];
-                        args[0] = sPanelCollapsed;
-                        for (int i = 1; i < ptypes.length; i++) {
-                            Class<?> c = ptypes[i];
-                            if (c == int.class) args[i] = 0;
-                            else if (c == boolean.class) args[i] = Boolean.FALSE;
-                            else if (c == float.class) args[i] = 0f;
-                            else if (c == long.class) args[i] = 0L;
-                            else if (c == double.class) args[i] = 0d;
-                            else if (c == short.class) args[i] = (short) 0;
-                            else if (c == byte.class) args[i] = (byte) 0;
-                            else if (c == char.class) args[i] = (char) 0;
-                            else args[i] = null;
-                        }
-                        m.invoke(qs, args);
-                        break;
-                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -3433,6 +3394,32 @@ public final class EntryCleaner {
                     }
                 }
             }
+            // Dock the sheet onto the bottom bar: shift the whole
+            // quick-service panel down so the compacted content bottom
+            // (search bar + tools + quick chips) sits flush with the top
+            // of the bottom tab bar, keeping the chips row visible.
+            View qsDock = ancestorByClass(list, "NewQuickServiceView");
+            if (qsDock != null) {
+                View tab = findBottomTab(qsDock.getRootView());
+                if (tab != null && tab.isShown()) {
+                    int[] tl = new int[2];
+                    tab.getLocationOnScreen(tl);
+                    int delta = tl[1] - 8 - contentBottomScreen;
+                    if (delta > 800) delta = 800;
+                    if (delta < -800) delta = -800;
+                    float newTy = qsDock.getTranslationY() + delta;
+                    if (Math.abs(qsDock.getTranslationY() - newTy) > 2) {
+                        qsDock.setTranslationY(newTy);
+                        sHomeDockView = new WeakReference<View>(qsDock);
+                        if (sHomeDockLog < 10) {
+                            sHomeDockLog++;
+                            note("HOME_FIX dock ty=" + (int) newTy
+                                    + " tabTop=" + tl[1]
+                                    + " contentBottom=" + contentBottomScreen);
+                        }
+                    }
+                }
+            }
             if (sHomeFixLog < 12 && !sHomeClipBgLogged) {
                 sHomeClipBgLogged = true;
                 note("HOME_FIX compact bottom=" + contentBottomScreen
@@ -3442,14 +3429,42 @@ public final class EntryCleaner {
         }
     }
 
+    private static int sHomeDockLog;
+
+    /** Locate the bottom tab bar (LiteTabBar) for sheet docking. */
+    private static View findBottomTab(View root) {
+        if (root == null) return null;
+        java.util.ArrayDeque<View> q = new java.util.ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 400) {
+            View v = q.poll();
+            if (v == null) continue;
+            if ("LiteTabBar".equals(v.getClass().getSimpleName())
+                    && v.isShown() && v.getHeight() > 0) {
+                return v;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) q.add(g.getChildAt(i));
+            }
+        }
+        return null;
+    }
+
     private static boolean sHomeClipBgLogged;
 
     private static void restoreHomeCompact() {
         try {
+            View dq = sHomeDockView == null ? null : sHomeDockView.get();
             if (sHomeShift.isEmpty() && sHomeRowHidden.isEmpty()
-                    && !sHomeLiveClip && sHomeClipped.isEmpty()) {
+                    && !sHomeLiveClip && sHomeClipped.isEmpty()
+                    && (dq == null || dq.getTranslationY() == 0f)) {
+                sHomeDockView = null;
                 return;
             }
+            if (dq != null && dq.getTranslationY() != 0f) dq.setTranslationY(0f);
+            sHomeDockView = null;
             for (java.util.Map.Entry<View, Float> e : sHomeShift.entrySet()) {
                 View v = e.getKey();
                 if (v != null) v.setTranslationY(0f);

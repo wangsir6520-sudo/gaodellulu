@@ -309,8 +309,8 @@ def main():
         "## 高德噜噜 %s 增强版%s\n\n"
         "- 版本号升级至 2.0.12-beta（versionCode 19）；设置页重构为四个标签：**首页 / 净化 / 扩展 / 我的**，"
         "净化页集中首页清理开关，扩展页提供说明与入口，我的页保留赞助 / 交流群 / 公益声明 / 检查更新。\n"
-        "- **首页搜索框固定（贴底栏）+ 空白压缩**（`fix_home_search`，默认开，设置页「固定首页搜索框」）：hook 触摸拦截 `SlidableLayout` 上拦截 `NewQuickServiceView` 的滑动，"
-        "反射置 `mDragEnabled=false` 并把 `setPanelState` 的 `ANCHORED/EXPANDED/DRAGGING` 全部改写为 `COLLAPSED`（面板最小高度、底边贴底栏），搜索框停靠在底部标签栏正上方，地图全屏展示；"
+        "- **首页搜索框固定（贴底栏，快捷行保留）+ 空白压缩**（`fix_home_search`，默认开，设置页「固定首页搜索框」）：hook 触摸拦截 `SlidableLayout` 上拦截 `NewQuickServiceView` 的滑动，"
+        "反射置 `mDragEnabled=false` 并把 `setPanelState` 的 `COLLAPSED/EXPANDED/DRAGGING` 全部改写为 `ANCHORED` 钉住面板；压缩空白后按底栏顶沿将整个面板下移停靠（`HOME_FIX dock`），搜索框、工具行与「回家/去单位」快捷 chips 全部保留，面板底边与底栏对齐；"
         "`AjxList2#onLayout` 中隐藏工具格空行容器、按内容底边裁剪工具格卡并上移快捷 chips 行，同时裁剪列表/滚动容器/面板背景，"
         "工具区与 chips 之间的大片空白消失，面板在 chips 下回收露出地图；关闭开关自动还原。\n"
         "- **「我的」页首帧不闪现**：订单/收藏/待评价行与噜噜全景广告卡接入 `AjxAbsoluteLayout#onLayout` before 预隐藏，"
@@ -333,9 +333,9 @@ def main():
         "- 保留 2.0.11 全部内容：阿里妈妈开屏拦截（`kill_splash_alimama`）、搜索热词与打车卡清理（`kill_promo_cards`）、"
         "工具网格精简（`kill_tools_grid`）、帧率 EGL 守护（`fps_egl_guard`）、冷启动语音不重设、导航 60 fps 帧率解锁"
         "（导航静止 12.4 → 60.6 fps）、顺风车车主页修复、周同学权益 / 语音 / 领航员、开屏检测更新与 GitHub 更新联动。\n"
-        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（257,684 B，038 头校验）。\n"
+        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（257,616 B，038 头校验）。\n"
         "- 回归基线：89 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks、`EntryCleanerTest` 42 checks，含工具网格 5 开关、扫街榜清理与固定首页/我的页预隐藏用例）；"
-        "真机验证：搜索框固定停靠底栏上方（点击正常进搜索页）、稳态主线程占用 32%%→约 2%%、扫街榜冷启动不闪现、「我的」页订单行与噜噜广告卡预隐藏且空白收敛（列表 2670 → 1228，热态连拍无闪现）。\n%s\n"
+        "真机验证：搜索框+工具行+快捷 chips 全部可见且面板底边与底栏对齐（点击搜索框正常进搜索页）、主线程稳态占用 32%%→约 2%%（剩余为 60fps 地图渲染）、扫街榜冷启动不闪现、「我的」页订单行与噜噜广告卡预隐藏且空白收敛（列表 2670 → 1228，热态连拍无闪现）。\n%s\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (
         version,
