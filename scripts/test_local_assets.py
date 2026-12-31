@@ -148,7 +148,7 @@ def main():
                      'com/dsh/amapskinhook/NativeStore$VoiceListHook.smali',
                      'com/dsh/amapskinhook/NativeStore$CacheSyncRunnable.smali'}
     expect_added |= {'com/dsh/amapskinhook/EntryCleaner$%d.smali' % i
-                     for i in range(1, 13)}
+                     for i in range(1, 12)}
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(1, 26)}
     expect_added.add('com/dsh/amapskinhook/LuluUi$17$1.smali')
     expect_added |= {'com/dsh/amapskinhook/LuluUi$%d.smali' % i for i in range(26, 28)}
@@ -161,7 +161,9 @@ def main():
                      'com/dsh/amapskinhook/EntryCleaner$ResumeHook.smali',
                      'com/dsh/amapskinhook/EntryCleaner$HomeTouchBlockHook.smali',
                      'com/dsh/amapskinhook/EntryCleaner$HomeStatePinHook.smali',
-                     'com/dsh/amapskinhook/EntryCleaner$AjxList2LayoutHook.smali'}
+                     'com/dsh/amapskinhook/EntryCleaner$AjxList2LayoutHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$DecorTick.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$PokeTick.smali'}
     # FrameRateUnlock is compiled into both builds; only the trial manifest
     # carries the frame_rate section that enables it.
     expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',

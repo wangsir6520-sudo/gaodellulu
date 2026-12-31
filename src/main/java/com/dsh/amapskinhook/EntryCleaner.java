@@ -72,6 +72,7 @@ public final class EntryCleaner {
     private static boolean sHomeLiveClip;
     private static int sHomeFixLog;
     private static int sHomeStatePinLog;
+    private static Object sPanelCollapsed;
     private static WeakReference<View> sHomeClipBgView;
     private static android.graphics.drawable.Drawable sHomeClipBgOrig;
     private static final List<WeakReference<View>> sHomeRowHidden =
@@ -81,6 +82,13 @@ public final class EntryCleaner {
     private static final java.util.WeakHashMap<View, Float> sHomeShift =
             new java.util.WeakHashMap<View, Float>();
     private static int sFeedListLog;
+    // Perf guards (2.0.12-beta): structural signature + idle backoff and
+    // per-list throttles keep steady-state main-thread cost near zero.
+    private static int sSigNodes, sSigKids, sSigVis;
+    private static long sLastStructSig = -1L;
+    private static int sAgileLeft;
+    private static long sLastMineScanAt, sLastMineReflowAt, sLastCompactAt;
+    private static WeakReference<View> sLastMineList, sLastMineReflowList, sLastCompactList;
     private static final String DEFAULT_SEARCH_HINT = "查找地点、公交、地铁";
     private static int sAlimamaLog;
     private static int sPromoLog;
@@ -275,7 +283,14 @@ public final class EntryCleaner {
                         if (!cards) return;
                         ViewGroup mine = ajxListAncestor(v);
                         if (mine == null) return;
-                        scanPromoList(mine);
+                        long now = android.os.SystemClock.uptimeMillis();
+                        WeakReference<View> lr = sLastMineList;
+                        if (!(lr != null && lr.get() == mine
+                                && now - sLastMineScanAt < 400)) {
+                            sLastMineScanAt = now;
+                            sLastMineList = new WeakReference<>(mine);
+                            scanPromoList(mine);
+                        }
                         if (isFeedHidden(v)) p.setResult(null);
                     } catch (Throwable ignored) {
                     }
@@ -298,17 +313,18 @@ public final class EntryCleaner {
                     "com.autonavi.bundle.uitemplate.container.internal.SlidableLayout", cl);
             XposedBridge.hookAllMethods(sl, "onInterceptTouchEvent", new HomeTouchBlockHook());
             XposedBridge.hookAllMethods(sl, "onTouchEvent", new HomeTouchBlockHook());
-            Object anchored = null;
+            Object collapsed = null;
             try {
                 Class<?> ps = XposedHelpers.findClass(
                         "com.autonavi.bundle.uitemplate.container.internal.SlidableLayout$PanelState", cl);
-                anchored = ps.getMethod("valueOf", String.class).invoke(null, "ANCHORED");
+                collapsed = ps.getMethod("valueOf", String.class).invoke(null, "COLLAPSED");
             } catch (Throwable ignored) {
             }
-            if (anchored != null) {
-                XposedBridge.hookAllMethods(sl, "setPanelState", new HomeStatePinHook(anchored));
+            if (collapsed != null) {
+                sPanelCollapsed = collapsed;
+                XposedBridge.hookAllMethods(sl, "setPanelState", new HomeStatePinHook());
             }
-            note("HOME_FIX slidable hooks installed anchored=" + (anchored != null));
+            note("HOME_FIX slidable hooks installed collapsed=" + (collapsed != null));
         } catch (Throwable t) {
             note("HOME_FIX slidable hook miss " + t);
         }
@@ -346,7 +362,7 @@ public final class EntryCleaner {
                         sLastActivity = (Activity) p.thisObject;
                         if (sTicks < 5) note("ENTRY_CLEANER onResume " + sLastActivity.getClass().getName());
                         try { LuluUi.checkUpdateOnHostResume(sLastActivity); } catch (Throwable ignored) {}
-                        postDecorSync(120);
+                        pokeDecorSync();
                     } catch (Throwable ignored) {}
                 }
             });
@@ -1136,69 +1152,137 @@ public final class EntryCleaner {
     private static void postDecorSync(long delay) {
         try {
             if (sMainHandler == null) sMainHandler = new Handler(Looper.getMainLooper());
-            sMainHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        sTicks++;
-                        syncNaviWindow();
-                        // Navigation renders at high frame rate: suspend all
-                        // decor traversal and view scans until navigation ends.
-                        if (isNavigating()) {
-                            if (!sNaviOptLogged) {
-                                sNaviOptLogged = true;
-                                note("NAV_OPT pause decor sync src=" + (sNaviServiceActive
-                                        ? "svc" : (isNaviActivity(sLastActivity)
-                                        ? "act:" + sLastActivity.getClass().getName()
-                                        : "url")));
-                            }
-                            postDecorSync(4000);
-                            return;
-                        }
-                        if (sNaviOptLogged) {
-                            sNaviOptLogged = false;
-                            note("NAV_OPT resume decor sync");
-                        }
-                        // The cached Activity can go stale after an AJX page
-                        // navigates away or recreates the home view. Prefer
-                        // whichever live Activity currently hosts the home
-                        // subtree so neither 扫街榜 nor the 探索 tab can
-                        // reappear after returning from 我的 / 皮肤 / 会场.
-                        if (!hasHomeDecor(sLastActivity) || !isHomeShown(sLastActivity)) {
-                            Activity fresh = pickHomeActivity();
-                            if (fresh != null && fresh != sLastActivity && hasHomeDecor(fresh)) {
-                                sLastActivity = fresh;
-                                note("ENTRY_CLEANER act switch -> " + fresh.getClass().getName());
-                            }
-                        }
-                        if (sTicks == 1) {
-                            note("ENTRY_CLEANER tick act=" + (sLastActivity == null
-                                    ? "null" : sLastActivity.getClass().getName())
-                                    + " explore=" + killExplore());
-                            // First decor tick is the reliable cold-start signal:
-                            // XposedBridge.hookAllMethods only looks at methods
-                            // declared by SplashActivity itself, which does not
-                            // override onResume. Only the main process has a
-                            // live Activity, so the check runs exactly once.
-                            Activity boot = sLastActivity != null
-                                    ? sLastActivity : currentActivity();
-                            if (boot != null) {
-                                try { LuluUi.checkUpdateOnHostResume(boot); }
-                                catch (Throwable ignored) {}
-                            }
-                        }
-                        if (sLastActivity != null) {
-                            syncExploreDecor(sLastActivity);
-                            syncSaojieDecor(sLastActivity);
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                    postDecorSync(sTicks < 20 ? 80 : 2000);
-                }
-            }, delay);
+            sMainHandler.postDelayed(sDecorTick, delay);
         } catch (Throwable ignored) {
         }
     }
+
+    /** One-shot decor sync without spawning another self-perpetuating loop:
+     *  resume hooks used to call postDecorSync(120), which forked a second
+     *  scan chain every resume and doubled the steady-state main-thread
+     *  cost. Poking instead re-arms the fast cadence and runs one sync. */
+    private static void pokeDecorSync() {
+        try {
+            sAgileLeft = 6;
+            if (sMainHandler == null) sMainHandler = new Handler(Looper.getMainLooper());
+            sMainHandler.postDelayed(new PokeTick(), 120);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final class PokeTick implements Runnable {
+        @Override
+        public void run() {
+            try {
+                if (isNavigating()) return;
+                if (sLastActivity != null) {
+                    syncExploreDecor(sLastActivity);
+                    syncSaojieDecor(sLastActivity);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** Cheap structural signature of the whole decor tree: node count,
+     *  summed child counts and visibility bits. Detects any structural
+     *  change (new feed card, loaded AJX children, our own hides) at a
+     *  fraction of the full scan cost, which lets idle home pages back
+     *  the deep scans off from 2 s to 8 s. */
+    private static void structSig(View v) {
+        if (v == null) return;
+        sSigNodes++;
+        sSigVis += v.getVisibility();
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            int n = g.getChildCount();
+            sSigKids += n;
+            for (int i = 0; i < n; i++) structSig(g.getChildAt(i));
+        }
+    }
+
+    private static final class DecorTick implements Runnable {
+        @Override
+        public void run() {
+            try {
+                sTicks++;
+                syncNaviWindow();
+                // Navigation renders at high frame rate: suspend all
+                // decor traversal and view scans until navigation ends.
+                if (isNavigating()) {
+                    if (!sNaviOptLogged) {
+                        sNaviOptLogged = true;
+                        note("NAV_OPT pause decor sync src=" + (sNaviServiceActive
+                                ? "svc" : (isNaviActivity(sLastActivity)
+                                ? "act:" + sLastActivity.getClass().getName()
+                                : "url")));
+                    }
+                    postDecorSync(4000);
+                    return;
+                }
+                if (sNaviOptLogged) {
+                    sNaviOptLogged = false;
+                    note("NAV_OPT resume decor sync");
+                }
+                // The cached Activity can go stale after an AJX page
+                // navigates away or recreates the home view. Prefer
+                // whichever live Activity currently hosts the home
+                // subtree so neither 扫街榜 nor the 探索 tab can
+                // reappear after returning from 我的 / 皮肤 / 会场.
+                if (!hasHomeDecor(sLastActivity) || !isHomeShown(sLastActivity)) {
+                    Activity fresh = pickHomeActivity();
+                    if (fresh != null && fresh != sLastActivity && hasHomeDecor(fresh)) {
+                        sLastActivity = fresh;
+                        note("ENTRY_CLEANER act switch -> " + fresh.getClass().getName());
+                    }
+                }
+                if (sTicks == 1) {
+                    note("ENTRY_CLEANER tick act=" + (sLastActivity == null
+                            ? "null" : sLastActivity.getClass().getName())
+                            + " explore=" + killExplore());
+                    // First decor tick is the reliable cold-start signal:
+                    // XposedBridge.hookAllMethods only looks at methods
+                    // declared by SplashActivity itself, which does not
+                    // override onResume. Only the main process has a
+                    // live Activity, so the check runs exactly once.
+                    Activity boot = sLastActivity != null
+                            ? sLastActivity : currentActivity();
+                    if (boot != null) {
+                        try { LuluUi.checkUpdateOnHostResume(boot); }
+                        catch (Throwable ignored) {}
+                    }
+                }
+                long sig = 0;
+                if (sLastActivity != null) {
+                    View dv = sLastActivity.getWindow() != null
+                            ? sLastActivity.getWindow().getDecorView() : null;
+                    if (dv != null) {
+                        sSigNodes = 0;
+                        sSigKids = 0;
+                        sSigVis = 0;
+                        structSig(dv);
+                        sig = (sSigNodes * 1000003L) ^ (sSigKids * 31L) ^ sSigVis;
+                        if (sig != sLastStructSig) {
+                            sLastStructSig = sig;
+                            sAgileLeft = 6;
+                        }
+                    }
+                }
+                boolean full = sTicks < 20 || sAgileLeft > 0;
+                if (full) {
+                    if (sAgileLeft > 0) sAgileLeft--;
+                    if (sLastActivity != null) {
+                        syncExploreDecor(sLastActivity);
+                        syncSaojieDecor(sLastActivity);
+                    }
+                }
+                postDecorSync(sTicks < 20 ? 80 : (full ? 2000 : 8000));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static final Runnable sDecorTick = new DecorTick();
 
     /** Hide or restore the bottom 探索 tab item without destroying its view. */
     private static final String[][] TAB_TARGETS = {
@@ -2415,8 +2499,7 @@ public final class EntryCleaner {
     private static void scanSaojieCards(View v, View root, int rw, int rh) {
         try {
             if (v == null || isHiddenByUs(v)) return;
-            String cn = v.getClass().getName();
-            if (cn.indexOf(".Ajx") >= 0 && cardGeometry(v)) {
+            if (cardGeometry(v) && v.getClass().getName().indexOf(".Ajx") >= 0) {
                 String title = findSaojieCardTitle(v, 0);
                 if (title != null) hideSaojieView(v, title);
             }
@@ -2937,23 +3020,21 @@ public final class EntryCleaner {
     }
 
     static final class HomeStatePinHook extends XC_MethodHook {
-        private final Object anchored;
-        HomeStatePinHook(Object anchored) {
-            this.anchored = anchored;
-        }
         @Override
         protected void beforeHookedMethod(MethodHookParam p) {
             try {
-                if (!fixHomeSearch() || anchored == null) return;
+                if (!fixHomeSearch() || sPanelCollapsed == null) return;
                 Object o = p.thisObject;
                 if (o == null || !"NewQuickServiceView".equals(o.getClass().getSimpleName())) return;
                 if (p.args == null || p.args.length < 1 || p.args[0] == null) return;
-                String n = p.args[0].toString();
-                if ("COLLAPSED".equals(n) || "EXPANDED".equals(n) || "DRAGGING".equals(n)) {
-                    p.args[0] = anchored;
+                Object target = p.args[0];
+                if (target == sPanelCollapsed) return;
+                String n = target.toString();
+                if ("ANCHORED".equals(n) || "EXPANDED".equals(n) || "DRAGGING".equals(n)) {
+                    p.args[0] = sPanelCollapsed;
                     if (sHomeStatePinLog < 8) {
                         sHomeStatePinLog++;
-                        note("HOME_FIX panel state pinned " + n + " -> ANCHORED");
+                        note("HOME_FIX panel state pinned " + n + " -> COLLAPSED");
                     }
                 }
             } catch (Throwable ignored) {
@@ -2973,18 +3054,32 @@ public final class EntryCleaner {
                     if (!fixHomeSearch()) return;
                     View home = findHomeRoot(g);
                     if (home == null || !home.isShown()) return;
-                    View qs = findQuickServiceView(home);
-                    if (qs != null) freezeHomePanel(qs);
-                    compactHomeList(g);
+                    long now = android.os.SystemClock.uptimeMillis();
+                    WeakReference<View> cr = sLastCompactList;
+                    if (cr == null || cr.get() != g
+                            || now - sLastCompactAt >= 300) {
+                        sLastCompactAt = now;
+                        sLastCompactList = new WeakReference<>(g);
+                        View qs = findQuickServiceView(home);
+                        if (qs != null) freezeHomePanel(qs);
+                        compactHomeList(g);
+                    }
                     return;
                 }
                 boolean cards = killGuessCards() || killTalentCards()
                         || killActivityCards() || killMineOrders() || killMineLuluPromo();
                 if (!cards) return;
-                scanPromoList(g);
-                if (killBlankSpace()) {
-                    reflowPromoList(g);
-                    shrinkPromoList(g);
+                long now = android.os.SystemClock.uptimeMillis();
+                WeakReference<View> rr = sLastMineReflowList;
+                if (rr == null || rr.get() != g
+                        || now - sLastMineReflowAt >= 400) {
+                    sLastMineReflowAt = now;
+                    sLastMineReflowList = new WeakReference<>(g);
+                    scanPromoList(g);
+                    if (killBlankSpace()) {
+                        reflowPromoList(g);
+                        shrinkPromoList(g);
+                    }
                 }
             } catch (Throwable ignored) {
             }
@@ -3028,7 +3123,7 @@ public final class EntryCleaner {
         return null;
     }
 
-    /** Lock the home sheet in place: no drag, anchored state only. */
+    /** Lock the home sheet in place: no drag, collapsed onto the bottom bar. */
     private static void freezeHomePanel(View qs) {
         try {
             java.lang.reflect.Field f = findAnyField(qs.getClass(), "mDragEnabled");
@@ -3039,6 +3134,46 @@ public final class EntryCleaner {
                 if (!sHomeDragLogged) {
                     sHomeDragLogged = true;
                     note("HOME_FIX drag locked cls=" + qs.getClass().getSimpleName());
+                }
+            }
+            // Dock the sheet onto the bottom bar: force the native COLLAPSED
+            // state once when the host leaves the panel in ANCHORED/EXPANDED.
+            if (sPanelCollapsed != null) {
+                Object cur = null;
+                java.lang.reflect.Field sf = findAnyField(qs.getClass(), "mSlideState");
+                if (sf != null) {
+                    sf.setAccessible(true);
+                    cur = sf.get(qs);
+                }
+                if (cur == null) {
+                    java.lang.reflect.Field pf = findAnyField(qs.getClass(), "mPanelState");
+                    if (pf != null) {
+                        pf.setAccessible(true);
+                        cur = pf.get(qs);
+                    }
+                }
+                if (cur != null && !"COLLAPSED".equals(String.valueOf(cur))) {
+                    for (java.lang.reflect.Method m : qs.getClass().getMethods()) {
+                        if (!"setPanelState".equals(m.getName())) continue;
+                        Class<?>[] ptypes = m.getParameterTypes();
+                        if (ptypes.length < 1 || !ptypes[0].isInstance(sPanelCollapsed)) continue;
+                        Object[] args = new Object[ptypes.length];
+                        args[0] = sPanelCollapsed;
+                        for (int i = 1; i < ptypes.length; i++) {
+                            Class<?> c = ptypes[i];
+                            if (c == int.class) args[i] = 0;
+                            else if (c == boolean.class) args[i] = Boolean.FALSE;
+                            else if (c == float.class) args[i] = 0f;
+                            else if (c == long.class) args[i] = 0L;
+                            else if (c == double.class) args[i] = 0d;
+                            else if (c == short.class) args[i] = (short) 0;
+                            else if (c == byte.class) args[i] = (byte) 0;
+                            else if (c == char.class) args[i] = (char) 0;
+                            else args[i] = null;
+                        }
+                        m.invoke(qs, args);
+                        break;
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -3376,7 +3511,7 @@ public final class EntryCleaner {
                     sResumeLog++;
                     note("ENTRY_CLEANER resumed " + a.getClass().getName());
                 }
-                postDecorSync(120);
+                pokeDecorSync();
             } catch (Throwable ignored) {
             }
         }
