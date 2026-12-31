@@ -158,7 +158,10 @@ def main():
                      'com/dsh/amapskinhook/EntryCleaner$ToolLabelHook.smali',
                      'com/dsh/amapskinhook/EntryCleaner$ToolLabelHider.smali',
                      'com/dsh/amapskinhook/EntryCleaner$ViewVisibilityHook.smali',
-                     'com/dsh/amapskinhook/EntryCleaner$ResumeHook.smali'}
+                     'com/dsh/amapskinhook/EntryCleaner$ResumeHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$HomeTouchBlockHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$HomeStatePinHook.smali',
+                     'com/dsh/amapskinhook/EntryCleaner$AjxList2LayoutHook.smali'}
     # FrameRateUnlock is compiled into both builds; only the trial manifest
     # carries the frame_rate section that enables it.
     expect_added |= {'com/dsh/amapskinhook/FrameRateUnlock.smali',
@@ -573,6 +576,13 @@ def main():
           and 'entry_switches.json' in ui_java
           and 'Landroid/view/View;' in ec_smali
           and ec_java.count('"owned"') == 0)
+    check('H11b home panel fix + pre-hide mine promo cards wired',
+          'fix_home_search' in ec_java and 'fix_home_search' in ui_java
+          and 'compactHomeList' in ec_java and 'freezeHomePanel' in ec_java
+          and 'HomeStatePinHook' in ec_java and 'HomeTouchBlockHook' in ec_java
+          and 'hideEmptyHomeRows' in ec_java and 'restoreHomeCompact' in ec_java
+          and 'AjxList2LayoutHook' in ec_java and 'fix_home_search' in ec_smali
+          and 'sListDiag' not in ec_java and 'LIST_LAYOUT' not in ec_java)
     check('H12 view cleanup is confined to the home quick-service subtree',
           'isHomeSubtree' in ec_java and 'isHomeFront' in ec_java
           and 'findHomeRoot' in ec_java

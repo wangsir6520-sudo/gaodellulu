@@ -180,7 +180,7 @@ def commit_files(c, repo_name, branch, files, version):
         except GitHubError:
             pass
     commit_payload = {
-        "message": "Release %s: 首页工具项独立开关、我的页订单/噜噜广告清理与空白收缩、扫街榜首帧不闪现" % version,
+        "message": "Release %s: 固定首页搜索框并压缩空白、我的页订单/噜噜广告预隐藏不闪现、首页工具项独立开关、扫街榜首帧不闪现" % version,
         "tree": tree["sha"],
     }
     if parent_sha:
@@ -299,8 +299,9 @@ def main():
 
     version = args.tag.lstrip("v")
     is_beta = "-beta" in version
-    description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：首页工具项独立开关、我的页订单/噜噜广告清理与空白收缩、"
-                   "扫街榜首帧不闪现、冷启动不重设语音、导航 60fps 帧率解锁、周同学权益解锁、开屏检测更新与 GitHub 更新联动") % version
+    description = ("高德噜噜 LSPosed 模块源码（%s 增强版）：固定首页搜索框与空白压缩、首页工具项独立开关、"
+                   "我的页订单/噜噜广告预隐藏不闪现与空白收缩、扫街榜首帧不闪现、冷启动不重设语音、"
+                   "导航 60fps 帧率解锁、周同学权益解锁、开屏检测更新与 GitHub 更新联动") % version
     repo = ensure_repo(c, args.repo, description)
     branch = args.branch or repo.get("default_branch", "main")
     commit_files(c, args.repo, branch, files, version)
@@ -308,6 +309,12 @@ def main():
         "## 高德噜噜 %s 增强版%s\n\n"
         "- 版本号升级至 2.0.12-beta（versionCode 19）；设置页重构为四个标签：**首页 / 净化 / 扩展 / 我的**，"
         "净化页集中首页清理开关，扩展页提供说明与入口，我的页保留赞助 / 交流群 / 公益声明 / 检查更新。\n"
+        "- **首页搜索框固定 + 空白压缩**（`fix_home_search`，默认开，设置页「固定首页搜索框」）：hook 触摸拦截 `SlidableLayout` 上拦截 `NewQuickServiceView` 的滑动，"
+        "反射置 `mDragEnabled=false` 并把 `setPanelState` 钉在 `ANCHORED`，搜索框不再随面板上滑/下滑移动；"
+        "`AjxList2#onLayout` 中隐藏工具格空行容器、按内容底边裁剪工具格卡并上移快捷 chips 行，同时裁剪列表/滚动容器/面板背景，"
+        "工具区与 chips 之间的大片空白消失，面板在 chips 下回收露出地图；关闭开关自动还原。\n"
+        "- **「我的」页首帧不闪现**：订单/收藏/待评价行与噜噜全景广告卡接入 `AjxAbsoluteLayout#onLayout` before 预隐藏，"
+        "进入「我的」页首帧前即隐藏并跳过布局，随后 `AjxList2#onLayout` 扫描收缩（`promo list shrunk`），热态重进与稳定态均无闪现。\n"
         "- **扫街榜首帧不再闪现**：旧方案依赖 `AjxAbsoluteLayout#onDraw` / `draw` / `dispatchDraw`，"
         "宿主对新绑定卡片走 willNotDraw 快路径导致先绘制一帧再隐藏；现改为 hook `AjxAbsoluteLayout#onLayout` before，"
         "按几何（宽 40%%~55%% 屏宽、高 500~45%% 屏高）+ 首页子树判定卡片，命中即 `hideSaojieView` 并 `setResult(null)` 跳过布局，"
@@ -323,9 +330,9 @@ def main():
         "- 保留 2.0.11 全部内容：阿里妈妈开屏拦截（`kill_splash_alimama`）、搜索热词与打车卡清理（`kill_promo_cards`）、"
         "工具网格精简（`kill_tools_grid`）、帧率 EGL 守护（`fps_egl_guard`）、冷启动语音不重设、导航 60 fps 帧率解锁"
         "（导航静止 12.4 → 60.6 fps）、顺风车车主页修复、周同学权益 / 语音 / 领航员、开屏检测更新与 GitHub 更新联动。\n"
-        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（244,092 B，038 头校验）。\n"
-        "- 回归基线：88 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks、`EntryCleanerTest` 38 checks，含工具网格 5 开关与扫街榜清理用例）；"
-        "真机验证：扫街榜冷启动不闪现、首页工具格前移无空白、「我的」页订单行与噜噜广告卡隐藏且空白收敛（列表 2670 → 1228）。\n%s\n"
+        "- 适配高德地图 `17.06.0.2020`；`classes.dex` 保持原版基线 31,544 B，增强类位于 `classes2.dex`（253,612 B，038 头校验）。\n"
+        "- 回归基线：89 PASS / 0 FAIL（`FrameRateUnlockTest` 31 checks、`EntryCleanerTest` 42 checks，含工具网格 5 开关、扫街榜清理与固定首页/我的页预隐藏用例）；"
+        "真机验证：搜索框固定（上滑画面不变）、首页工具区与 chips 紧贴无空白、扫街榜冷启动不闪现、「我的」页订单行与噜噜广告卡预隐藏且空白收敛（列表 2670 → 1228，热态连拍无闪现）。\n%s\n"
         "下载 `%s.apk` 安装，或下载 ZIP 获取完整源码与构建脚本；构建依赖与红线见 [README.md](%s)。\n"
     ) % (
         version,

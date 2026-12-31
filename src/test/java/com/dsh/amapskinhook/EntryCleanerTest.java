@@ -19,6 +19,9 @@ public final class EntryCleanerTest {
         ok(EntryCleaner.killSplashAlimama(), "kill_splash_alimama defaults to true (same as kill_splash)");
         ok(EntryCleaner.killPromoCards(), "kill_promo_cards defaults to true (same as kill_splash)");
         ok(EntryCleaner.killToolsGrid(), "kill_tools_grid defaults to true (same as kill_splash)");
+        ok(EntryCleaner.killMineOrders(), "kill_mine_orders defaults to true");
+        ok(EntryCleaner.killMineLuluPromo(), "kill_mine_lulu_promo defaults to true");
+        ok(EntryCleaner.fixHomeSearch(), "fix_home_search defaults to true");
 
         String spXml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>"
                 + "<map><boolean name=\"kill_saojie\" value=\"false\" />"
@@ -34,6 +37,12 @@ public final class EntryCleanerTest {
                 "JSON mirror kill_saojie=false is read");
         ok(EntryCleaner.readBool(mirror, "kill_explore", true),
                 "JSON mirror kill_explore=true is read");
+        String fxXml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>"
+                + "<map><boolean name=\"fix_home_search\" value=\"false\" /></map>";
+        ok(!EntryCleaner.readBool(fxXml, "fix_home_search", true),
+                "module SP fix_home_search=false is read");
+        ok(!EntryCleaner.readBool("{\"fix_home_search\":false}", "fix_home_search", true),
+                "JSON mirror fix_home_search=false is read");
 
         String tools = "{\"code\":1,\"result\":true,\"data\":{\"toolsRecommend\":"
                 + "{\"data\":{\"default\":["

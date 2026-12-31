@@ -67,6 +67,19 @@ public final class EntryCleaner {
     private static boolean sKillActivityCards = true;
     private static boolean sKillMineOrders = true;
     private static boolean sKillMineLulu = true;
+    private static boolean sFixHomeSearch = true;
+    private static boolean sHomeDragLogged;
+    private static boolean sHomeLiveClip;
+    private static int sHomeFixLog;
+    private static int sHomeStatePinLog;
+    private static WeakReference<View> sHomeClipBgView;
+    private static android.graphics.drawable.Drawable sHomeClipBgOrig;
+    private static final List<WeakReference<View>> sHomeRowHidden =
+            new ArrayList<WeakReference<View>>();
+    private static final List<WeakReference<View>> sHomeClipped =
+            new ArrayList<WeakReference<View>>();
+    private static final java.util.WeakHashMap<View, Float> sHomeShift =
+            new java.util.WeakHashMap<View, Float>();
     private static int sFeedListLog;
     private static final String DEFAULT_SEARCH_HINT = "查找地点、公交、地铁";
     private static int sAlimamaLog;
@@ -250,11 +263,20 @@ public final class EntryCleaner {
                     try {
                         if (isNavigatingFast()) return;
                         View v = (View) p.thisObject;
-                        if (!cardGeometry(v)) return;
-                        if (!killSaojie() || !isHomeSubtree(v)) return;
-                        String title = findSaojieCardTitle(v, 0);
-                        hideSaojieView(v, title != null ? title : "prebind-layout");
-                        p.setResult(null);
+                        if (cardGeometry(v) && killSaojie() && isHomeSubtree(v)) {
+                            String title = findSaojieCardTitle(v, 0);
+                            hideSaojieView(v, title != null ? title : "prebind-layout");
+                            p.setResult(null);
+                            return;
+                        }
+                        if (isHomeSubtree(v)) return;
+                        boolean cards = killGuessCards() || killTalentCards()
+                                || killActivityCards() || killMineOrders() || killMineLuluPromo();
+                        if (!cards) return;
+                        ViewGroup mine = ajxListAncestor(v);
+                        if (mine == null) return;
+                        scanPromoList(mine);
+                        if (isFeedHidden(v)) p.setResult(null);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -262,6 +284,33 @@ public final class EntryCleaner {
             note("ENTRY_CLEANER card onLayout hook installed");
         } catch (Throwable t) {
             note("ENTRY_CLEANER_AJXABS_ERROR " + t);
+        }
+        try {
+            Class<?> listCls = XposedHelpers.findClass(
+                    "com.autonavi.minimap.ajx3.widget.view.list.AjxList2", cl);
+            XposedBridge.hookAllMethods(listCls, "onLayout", new AjxList2LayoutHook());
+            note("ENTRY_CLEANER AjxList2 onLayout hook installed");
+        } catch (Throwable t) {
+            note("ENTRY_CLEANER AjxList2 hook miss " + t);
+        }
+        try {
+            Class<?> sl = XposedHelpers.findClass(
+                    "com.autonavi.bundle.uitemplate.container.internal.SlidableLayout", cl);
+            XposedBridge.hookAllMethods(sl, "onInterceptTouchEvent", new HomeTouchBlockHook());
+            XposedBridge.hookAllMethods(sl, "onTouchEvent", new HomeTouchBlockHook());
+            Object anchored = null;
+            try {
+                Class<?> ps = XposedHelpers.findClass(
+                        "com.autonavi.bundle.uitemplate.container.internal.SlidableLayout$PanelState", cl);
+                anchored = ps.getMethod("valueOf", String.class).invoke(null, "ANCHORED");
+            } catch (Throwable ignored) {
+            }
+            if (anchored != null) {
+                XposedBridge.hookAllMethods(sl, "setPanelState", new HomeStatePinHook(anchored));
+            }
+            note("HOME_FIX slidable hooks installed anchored=" + (anchored != null));
+        } catch (Throwable t) {
+            note("HOME_FIX slidable hook miss " + t);
         }
         try {
             Class<?> aos = XposedHelpers.findClass(AOS_CLASS, cl);
@@ -612,6 +661,7 @@ public final class EntryCleaner {
                 sKillActivityCards = readBool(text, "kill_activity_cards", true);
                 sKillMineOrders = readBool(text, "kill_mine_orders", true);
                 sKillMineLulu = readBool(text, "kill_mine_lulu_promo", true);
+                sFixHomeSearch = readBool(text, "fix_home_search", true);
                 sLoaded = true;
                 if (sRefreshLogCount < 3) {
                     sRefreshLogCount++;
@@ -675,6 +725,8 @@ public final class EntryCleaner {
                         .invoke(inst, "kill_mine_orders", true);
                 sKillMineLulu = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
                         .invoke(inst, "kill_mine_lulu_promo", true);
+                sFixHomeSearch = (Boolean) xsp.getMethod("getBoolean", String.class, boolean.class)
+                        .invoke(inst, "fix_home_search", true);
                 sLoaded = true;
                 return;
             }
@@ -705,6 +757,7 @@ public final class EntryCleaner {
             sKillActivityCards = readBool(xml, "kill_activity_cards", true);
             sKillMineOrders = readBool(xml, "kill_mine_orders", true);
             sKillMineLulu = readBool(xml, "kill_mine_lulu_promo", true);
+            sFixHomeSearch = readBool(xml, "fix_home_search", true);
             sLoaded = true;
         } catch (Throwable ignored) {
         }
@@ -842,6 +895,11 @@ public final class EntryCleaner {
     public static boolean killMineLuluPromo() {
         refresh();
         return sKillMineLulu;
+    }
+
+    public static boolean fixHomeSearch() {
+        refresh();
+        return sFixHomeSearch;
     }
 
     /** Quick gate before JSON parsing. */
@@ -1357,11 +1415,13 @@ public final class EntryCleaner {
             boolean tools = anyToolFilter();
             boolean cards = killGuessCards() || killTalentCards() || killActivityCards()
                     || killMineOrders() || killMineLuluPromo();
+            boolean fixHome = fixHomeSearch();
+            if (!fixHome) restoreHomeCompact();
             if (!saojie) restoreSaojie();
             if (tools) restoreUnfilteredTools();
             else restoreToolGrid();
             if (!cards) restoreFeedCards();
-            if (!saojie && !tools && !cards) return;
+            if (!saojie && !tools && !cards && !fixHome) return;
             View decor = a.getWindow().getDecorView();
             // AJX home grid label hook handles new items; this traversal is
             // the periodic safety net over the current and other live decors.
@@ -1398,10 +1458,15 @@ public final class EntryCleaner {
                 collapseSaojieList();
             }
             if (cards) scanPromoCards(home, home, w, h);
-            if (killBlankSpace()) {
-                collapseBlankPanel(home);
+            if (fixHome) {
+                applyHomeCompact(home);
             } else {
-                restoreBlankPanel();
+                restoreHomeCompact();
+                if (killBlankSpace()) {
+                    collapseBlankPanel(home);
+                } else {
+                    restoreBlankPanel();
+                }
             }
         } catch (Throwable t) {
             note("ENTRY_CLEANER_SAOJIE_ERROR " + t);
@@ -2834,6 +2899,446 @@ public final class EntryCleaner {
                 hideToolCell(v, text);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    /* ---------------- 固定首页搜索框 / 首页面板紧凑化 ---------------- */
+
+    /** Measure-and-force hook on every home sheet relayout so the compact
+     *  geometry is re-applied in the same layout pass (before the frame is
+     *  drawn). Also keeps the AJX list heights from reverting to defaults. */
+    private static ViewGroup ajxListAncestor(View v) {
+        try {
+            ViewParent p = v.getParent();
+            for (int i = 0; i < 8 && p instanceof View; i++, p = p.getParent()) {
+                View pv = (View) p;
+                if (pv instanceof ViewGroup
+                        && pv.getClass().getSimpleName().indexOf("AjxList2") >= 0) {
+                    return (ViewGroup) pv;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    static final class HomeTouchBlockHook extends XC_MethodHook {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) {
+            try {
+                if (!fixHomeSearch()) return;
+                Object o = p.thisObject;
+                if (o != null && "NewQuickServiceView".equals(o.getClass().getSimpleName())) {
+                    p.setResult(Boolean.FALSE);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static final class HomeStatePinHook extends XC_MethodHook {
+        private final Object anchored;
+        HomeStatePinHook(Object anchored) {
+            this.anchored = anchored;
+        }
+        @Override
+        protected void beforeHookedMethod(MethodHookParam p) {
+            try {
+                if (!fixHomeSearch() || anchored == null) return;
+                Object o = p.thisObject;
+                if (o == null || !"NewQuickServiceView".equals(o.getClass().getSimpleName())) return;
+                if (p.args == null || p.args.length < 1 || p.args[0] == null) return;
+                String n = p.args[0].toString();
+                if ("COLLAPSED".equals(n) || "EXPANDED".equals(n) || "DRAGGING".equals(n)) {
+                    p.args[0] = anchored;
+                    if (sHomeStatePinLog < 8) {
+                        sHomeStatePinLog++;
+                        note("HOME_FIX panel state pinned " + n + " -> ANCHORED");
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static final class AjxList2LayoutHook extends XC_MethodHook {
+        @Override
+        protected void afterHookedMethod(MethodHookParam p) {
+            try {
+                Object o = p.thisObject;
+                if (!(o instanceof ViewGroup)) return;
+                ViewGroup g = (ViewGroup) o;
+                if (isNavigatingFast() || g.getVisibility() != View.VISIBLE || g.getWidth() <= 0) return;
+                if (isHomeSubtree(g)) {
+                    if (!fixHomeSearch()) return;
+                    View home = findHomeRoot(g);
+                    if (home == null || !home.isShown()) return;
+                    View qs = findQuickServiceView(home);
+                    if (qs != null) freezeHomePanel(qs);
+                    compactHomeList(g);
+                    return;
+                }
+                boolean cards = killGuessCards() || killTalentCards()
+                        || killActivityCards() || killMineOrders() || killMineLuluPromo();
+                if (!cards) return;
+                scanPromoList(g);
+                if (killBlankSpace()) {
+                    reflowPromoList(g);
+                    shrinkPromoList(g);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static java.lang.reflect.Field findAnyField(Class<?> cls, String name) {
+        for (Class<?> k = cls; k != null; k = k.getSuperclass()) {
+            try {
+                return k.getDeclaredField(name);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static View findQuickServiceView(View home) {
+        try {
+            java.util.ArrayDeque<View> dq = new java.util.ArrayDeque<View>();
+            dq.add(home);
+            int guard = 0;
+            while (!dq.isEmpty() && guard++ < 400) {
+                View x = dq.poll();
+                if ("NewQuickServiceView".equals(x.getClass().getSimpleName())) return x;
+                if (x instanceof ViewGroup) {
+                    ViewGroup g = (ViewGroup) x;
+                    for (int i = 0; i < g.getChildCount(); i++) dq.add(g.getChildAt(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static View ancestorByClass(View v, String simple) {
+        ViewParent p = v == null ? null : v.getParent();
+        for (int i = 0; i < 24 && p instanceof View; i++, p = p.getParent()) {
+            View pv = (View) p;
+            if (simple.equals(pv.getClass().getSimpleName())) return pv;
+        }
+        return null;
+    }
+
+    /** Lock the home sheet in place: no drag, anchored state only. */
+    private static void freezeHomePanel(View qs) {
+        try {
+            java.lang.reflect.Field f = findAnyField(qs.getClass(), "mDragEnabled");
+            if (f == null) return;
+            f.setAccessible(true);
+            if (f.getBoolean(qs)) {
+                f.setBoolean(qs, false);
+                if (!sHomeDragLogged) {
+                    sHomeDragLogged = true;
+                    note("HOME_FIX drag locked cls=" + qs.getClass().getSimpleName());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void applyHomeCompact(View home) {
+        try {
+            if (home == null || !home.isShown()) return;
+            View qs = findQuickServiceView(home);
+            if (qs != null) freezeHomePanel(qs);
+            ViewGroup list = findHomeList(home);
+            if (list != null) compactHomeList(list);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Remember clip bounds so switching the feature off can restore them. */
+    private static void setViewClip(View v, android.graphics.Rect r) {
+        try {
+            java.lang.reflect.Method m = Class.forName("android.view.View")
+                    .getMethod("setClipBounds", android.graphics.Rect.class);
+            m.invoke(v, r);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static android.graphics.Rect getViewClip(View v) {
+        try {
+            java.lang.reflect.Method m = Class.forName("android.view.View")
+                    .getMethod("getClipBounds");
+            return (android.graphics.Rect) m.invoke(v);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void setTrackedClip(View v, android.graphics.Rect r) {
+        try {
+            if (v == null) return;
+            android.graphics.Rect cur = getViewClip(v);
+            if (r == null) {
+                if (cur != null) {
+                    setViewClip(v, null);
+                    removeTrackedClip(v);
+                }
+                return;
+            }
+            if (cur != null && cur.equals(r)) return;
+            setViewClip(v, r);
+            boolean known = false;
+            for (int i = 0; i < sHomeClipped.size(); i++) {
+                if (sHomeClipped.get(i).get() == v) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) sHomeClipped.add(new WeakReference<View>(v));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void removeTrackedClip(View v) {
+        for (int i = sHomeClipped.size() - 1; i >= 0; i--) {
+            if (sHomeClipped.get(i).get() == v) sHomeClipped.remove(i);
+        }
+    }
+
+    /** Hide tool-grid row containers whose cells were all filtered out. */
+    private static void hideEmptyHomeRows(View card) {
+        try {
+            hideEmptyRowsRec(card, 0, card.getWidth());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void hideEmptyRowsRec(View v, int depth, int cardW) {
+        if (!(v instanceof ViewGroup) || depth > 7) return;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            if (c.getVisibility() != View.VISIBLE || isHiddenByUs(c)) continue;
+            if ("Container".equals(c.getClass().getSimpleName())
+                    && cardW > 0 && c.getWidth() >= cardW * 8 / 10
+                    && c.getHeight() >= 80 && c.getHeight() <= 420) {
+                if (!hasVisibleText(c, 0) && !hasVisibleImage(c, 0)) {
+                    c.setVisibility(View.GONE);
+                    sHomeRowHidden.add(new WeakReference<View>(c));
+                    if (sHomeFixLog < 12) {
+                        sHomeFixLog++;
+                        note("HOME_FIX empty row hidden " + c.getWidth() + "x" + c.getHeight());
+                    }
+                    continue;
+                }
+            }
+            hideEmptyRowsRec(c, depth + 1, cardW);
+        }
+    }
+
+    private static boolean hasVisibleText(View v, int depth) {
+        if (v == null || depth > 9 || v.getVisibility() != View.VISIBLE) return false;
+        CharSequence cs = viewText(v);
+        if (cs != null && cs.toString().trim().length() > 0) return true;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (hasVisibleText(g.getChildAt(i), depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasVisibleImage(View v, int depth) {
+        if (v == null || depth > 9 || v.getVisibility() != View.VISIBLE) return false;
+        String cn = v.getClass().getSimpleName();
+        if (!(v instanceof ViewGroup) && v.getWidth() > 0 && v.getHeight() > 0
+                && (cn.indexOf("Image") >= 0 || cn.indexOf("Lottie") >= 0
+                || cn.indexOf("Anim") >= 0 || cn.indexOf("Icon") >= 0)) {
+            return true;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                if (hasVisibleImage(g.getChildAt(i), depth + 1)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Bottom edge of the real (text/icon) content of a card, relative to
+     *  the card's own top. */
+    private static int homeCardContentBottom(View card) {
+        int[] max = new int[]{0};
+        int[] loc = new int[2];
+        card.getLocationOnScreen(loc);
+        contentBottomRec(card, loc[1], max, 0);
+        return max[0];
+    }
+
+    private static void contentBottomRec(View v, int cardTop, int[] max, int depth) {
+        if (v == null || depth > 9 || v.getVisibility() != View.VISIBLE) return;
+        CharSequence cs = viewText(v);
+        boolean hasText = cs != null && cs.toString().trim().length() > 0;
+        String cn = v.getClass().getSimpleName();
+        boolean imageLeaf = !(v instanceof ViewGroup) && v.getHeight() > 0
+                && (cn.indexOf("Image") >= 0 || cn.indexOf("Lottie") >= 0
+                || cn.indexOf("Anim") >= 0);
+        if (hasText || imageLeaf) {
+            int[] l = new int[2];
+            v.getLocationOnScreen(l);
+            int bottom = l[1] + v.getHeight() - cardTop;
+            if (bottom > max[0]) max[0] = bottom;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                contentBottomRec(g.getChildAt(i), cardTop, max, depth + 1);
+            }
+        }
+    }
+
+    /** Compact the home AJX list: crop the emptied tool-card bottom, pull the
+     *  following blocks (chips row) up by translation, clip list/scroll/panel
+     *  so nothing paints below the last visible block. */
+    private static void compactHomeList(ViewGroup list) {
+        try {
+            if (list == null || list.getWidth() <= 0) return;
+            int[] ll = new int[2];
+            list.getLocationOnScreen(ll);
+            int listTopScreen = ll[1];
+            int count = list.getChildCount();
+            int shift = 0;
+            int contentBottomRel = 0;
+            boolean any = false;
+            for (int i = 0; i < count; i++) {
+                View c = list.getChildAt(i);
+                if (c == null || c.getVisibility() != View.VISIBLE
+                        || isPlaceholder(c) || isHiddenByUs(c)) {
+                    if (c != null && sHomeShift.containsKey(c)) {
+                        c.setTranslationY(0f);
+                        sHomeShift.remove(c);
+                    }
+                    continue;
+                }
+                int h = c.getHeight();
+                if (h <= 0) continue;
+                int eff = h;
+                if (!any) {
+                    any = true;
+                    hideEmptyHomeRows(c);
+                    int cb = homeCardContentBottom(c);
+                    int want = cb + 10;
+                    if (want > 80 && want < h) eff = want;
+                }
+                if (eff < h) {
+                    setTrackedClip(c, new android.graphics.Rect(0, 0, c.getWidth(), eff));
+                } else {
+                    setTrackedClip(c, null);
+                }
+                if (shift != 0) {
+                    c.setTranslationY(shift);
+                    sHomeShift.put(c, Float.valueOf(shift));
+                } else if (sHomeShift.containsKey(c)) {
+                    c.setTranslationY(0f);
+                    sHomeShift.remove(c);
+                }
+                int bottomRel = c.getBottom() + shift - (h - eff);
+                if (bottomRel > contentBottomRel) contentBottomRel = bottomRel;
+                shift -= (h - eff);
+            }
+            if (!any || contentBottomRel <= 0) return;
+            int contentBottomScreen = listTopScreen + contentBottomRel;
+
+            // list itself
+            if (list.getHeight() > contentBottomRel + 8) {
+                setTrackedClip(list, new android.graphics.Rect(0, 0, list.getWidth(),
+                        contentBottomRel + 8));
+            }
+            // scroll container
+            View scroll = ancestorByClass(list, "QSScrollContainerV2");
+            if (scroll != null && scroll.getHeight() > 0) {
+                int[] sl = new int[2];
+                scroll.getLocationOnScreen(sl);
+                int rel = contentBottomScreen - sl[1] + 8;
+                if (rel > 0 && rel < scroll.getHeight()) {
+                    setTrackedClip(scroll, new android.graphics.Rect(0, 0,
+                            scroll.getWidth(), rel));
+                }
+            }
+            // sheet backdrop
+            View panel = findSlidePanel(list);
+            if (panel != null && panel.getHeight() > 0) {
+                int[] pl = new int[2];
+                panel.getLocationOnScreen(pl);
+                int clipH = contentBottomScreen - pl[1] + 18;
+                if (clipH > 80) {
+                    android.graphics.drawable.Drawable bg = panel.getBackground();
+                    if (bg != null) {
+                        android.graphics.drawable.ClipDrawable clip;
+                        if (bg instanceof android.graphics.drawable.ClipDrawable) {
+                            clip = (android.graphics.drawable.ClipDrawable) bg;
+                        } else {
+                            if (sHomeClipBgView == null || sHomeClipBgView.get() != panel
+                                    || sHomeClipBgOrig == null) {
+                                sHomeClipBgOrig = bg;
+                                sHomeClipBgView = new WeakReference<View>(panel);
+                            }
+                            clip = new android.graphics.drawable.ClipDrawable(bg,
+                                    android.view.Gravity.TOP,
+                                    android.graphics.drawable.ClipDrawable.VERTICAL);
+                            panel.setBackground(clip);
+                        }
+                        int lvl = Math.max(1200, Math.min(10000,
+                                10000 * clipH / panel.getHeight()));
+                        if (clip.getLevel() != lvl) clip.setLevel(lvl);
+                        sHomeLiveClip = true;
+                    }
+                }
+            }
+            if (sHomeFixLog < 12 && !sHomeClipBgLogged) {
+                sHomeClipBgLogged = true;
+                note("HOME_FIX compact bottom=" + contentBottomScreen
+                        + " listRel=" + contentBottomRel + " shift=" + shift);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean sHomeClipBgLogged;
+
+    private static void restoreHomeCompact() {
+        try {
+            if (sHomeShift.isEmpty() && sHomeRowHidden.isEmpty()
+                    && !sHomeLiveClip && sHomeClipped.isEmpty()) {
+                return;
+            }
+            for (java.util.Map.Entry<View, Float> e : sHomeShift.entrySet()) {
+                View v = e.getKey();
+                if (v != null) v.setTranslationY(0f);
+            }
+            sHomeShift.clear();
+            for (int i = 0; i < sHomeRowHidden.size(); i++) {
+                View v = sHomeRowHidden.get(i).get();
+                if (v != null && v.getVisibility() == View.GONE) v.setVisibility(View.VISIBLE);
+            }
+            sHomeRowHidden.clear();
+            for (int i = 0; i < sHomeClipped.size(); i++) {
+                View v = sHomeClipped.get(i).get();
+                if (v != null) setViewClip(v, null);
+            }
+            sHomeClipped.clear();
+            if (sHomeLiveClip) {
+                sHomeLiveClip = false;
+                View p = sHomeClipBgView == null ? null : sHomeClipBgView.get();
+                if (p != null && sHomeClipBgOrig != null) p.setBackground(sHomeClipBgOrig);
+                sHomeClipBgView = null;
+                sHomeClipBgOrig = null;
+                note("HOME_FIX restored");
+            }
+        } catch (Throwable ignored) {
         }
     }
 

@@ -112,6 +112,7 @@ public final class LuluUi {
         {"\uD83C\uDF99", "去长按说话标签", "隐藏底部导航栏「长按说话」语音标签", "kill_tab_voice", "1"},
         {"\uD83D\uDE95", "去打车标签", "隐藏底部导航栏「打车」标签", "kill_tab_taxi", "1"},
         {"\u2B1C", "去除空白区域", "工具格隐藏后自动前移补位，收缩多余空白", "kill_blank_space", "1"},
+        {"\uD83D\uDCCC", "固定首页搜索框", "锁紧首页面板：搜索框固定不随上滑移动，同时压缩首页面板空白区域", "fix_home_search", "1"},
         {"\uD83D\uDEAB", "拦截阿里妈妈开屏", "关闭阿里妈妈开屏广告请求通道（默认与开屏总开关一致，可单独关闭）", "kill_splash_alimama", "1"},
         {"\uD83D\uDD0D", "清理搜索热词与打车卡", "搜索栏热词替换为默认提示，信息流 / 地图打车推广卡移除", "kill_promo_cards", "1"},
         {"\uD83D\uDCB5", "去借钱与钱包卡券", "剪枝借钱 / 贷款 / 钱包 / 卡券 / 打车金 等运营入口", "kill_wallet", "1"},
@@ -149,6 +150,7 @@ public final class LuluUi {
         {"kill_tab_voice", "\u53bb\u957f\u6309\u8bf4\u8bdd\u6807\u7b7e", "1"},
         {"kill_tab_taxi", "\u53bb\u6253\u8f66\u6807\u7b7e", "1"},
         {"kill_blank_space", "\u53bb\u9664\u7a7a\u767d\u533a\u57df", "1"},
+        {"fix_home_search", "\u56fa\u5b9a\u9996\u9875\u641c\u7d22\u6846", "1"},
         {"kill_activity_cards", "\u53bb\u6d3b\u52a8\u63a8\u5e7f\u5361\u7247", "1"},
         {"kill_mine_orders", "\u53bb\u8ba2\u5355\u6536\u85cf\u5f85\u8bc4\u4ef7", "1"},
         {"kill_mine_lulu_promo", "\u53bb\u5655\u5655\u5168\u666f\u5e7f\u544a", "1"}
@@ -161,7 +163,8 @@ public final class LuluUi {
         "kill_splash_alimama", "kill_promo_cards", "kill_tools_grid",
         "kill_talent_cards", "kill_tab_voice", "kill_tab_taxi", "kill_blank_space",
         "kill_activity_cards", "kill_tool_rent", "kill_tool_train", "kill_tool_scenic",
-        "kill_tool_shop", "kill_tool_travel", "kill_mine_orders", "kill_mine_lulu_promo"
+        "kill_tool_shop", "kill_tool_travel", "kill_mine_orders", "kill_mine_lulu_promo",
+        "fix_home_search"
     };
 
     private static final String GUIDE =
@@ -208,6 +211,7 @@ public final class LuluUi {
         + "kill_tab_voice 去底部「长按说话」标签（默认开）\n"
         + "kill_tab_taxi 去底部「打车」标签（默认开）\n"
         + "kill_blank_space 去除空白区域：工具格隐藏后自动前移补位并收缩多余空白（默认开）\n"
+        + "fix_home_search 固定首页搜索框：锁紧首页面板，搜索框固定不随上滑移动并压缩面板空白区域（默认开，关闭恢复可拖动与原始高度）\n"
         + "kill_activity_cards 去活动推广卡片：隐藏「啾啾环游记 / 天天领现金 / 高德超划算 / 逛冬日去处」等运营活动小卡（默认开）\n"
         + "debug_log 调试日志（默认关）\n\n"
         + "【四、关闭本地 VIP】\n"
@@ -1559,7 +1563,8 @@ public final class LuluUi {
                 + ",\"kill_tool_shop\":" + sp.getBoolean("kill_tool_shop", true)
                 + ",\"kill_tool_travel\":" + sp.getBoolean("kill_tool_travel", true)
                 + ",\"kill_mine_orders\":" + sp.getBoolean("kill_mine_orders", true)
-                + ",\"kill_mine_lulu_promo\":" + sp.getBoolean("kill_mine_lulu_promo", true) + "}";
+                + ",\"kill_mine_lulu_promo\":" + sp.getBoolean("kill_mine_lulu_promo", true)
+                + ",\"fix_home_search\":" + sp.getBoolean("fix_home_search", true) + "}";
         for (int i = 0; i < paths.length; i++) {
             try {
                 File f = new File(paths[i]);
